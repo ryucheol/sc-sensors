@@ -34,10 +34,20 @@ class Decide(unittest.TestCase):
         self.assertTrue(fc.decide(N + 240, c, {"mode": "comfort", "relay": False}, T(24, 26), {}, st, True)[0])
         self.assertFalse(fc.decide(N + 400, c, {"mode": "comfort", "relay": False}, T(24, 26), {}, st, True)[0])
 
-    def test_sleep_and_frost_off(self):
-        for m in ("sleep", "frost"):
-            on, why, _ = fc.decide(N, C, {"mode": m, "relay": True}, T(20, 24), {}, {}, True)
-            self.assertFalse(on); self.assertIn(m, why)
+    def test_frost_off_and_sleep_legacy_off(self):
+        on, why, _ = fc.decide(N, C, {"mode": "frost", "relay": True}, T(20, 24), {}, {}, True)
+        self.assertFalse(on); self.assertIn("frost", why)
+        c = dict(C, sleep_on_delta=None)                 # 예전 동작: 취침에선 끔
+        on, why, _ = fc.decide(N, c, {"mode": "sleep", "relay": True}, T(20, 24), {}, {}, True)
+        self.assertFalse(on); self.assertIn("sleep", why)
+
+    def test_sleep_only_large_delta(self):
+        s = {"mode": "sleep", "relay": False}
+        self.assertFalse(fc.decide(N, C, s, T(21.0, 22.5), {}, {}, False)[0])   # 1.5 < 2.0 → 안 켬
+        on, why, _ = fc.decide(N, C, s, T(21.0, 23.0), {}, {}, False)          # 2.0 → 켬
+        self.assertTrue(on); self.assertIn("취침", why)
+        self.assertTrue(fc.decide(N, C, s, T(21.0, 22.2), {}, {}, True)[0])     # 켜져 있으면 1.0 초과 유지
+        self.assertFalse(fc.decide(N, C, s, T(21.0, 22.0), {}, {}, True)[0])    # 1.0 이하 → 끔
 
     def test_stale_sensor_off(self):
         self.assertFalse(fc.decide(N, C, {"mode": "comfort", "relay": True}, T(None, 26), {}, {}, True)[0])
@@ -72,9 +82,12 @@ class Decide(unittest.TestCase):
         t = {"floor": 24.0, "attic": 27.0, "out": 30.0}       # 에어컨으로 1층 24, 다락 27, 바깥 30
         on, why, _ = fc.decide(N, C, {"mode": "sleep", "relay": False}, t, {}, {}, False, present=True)
         self.assertTrue(on); self.assertIn("여름", why)
-        self.assertFalse(fc.decide(N, C, {"mode": "sleep", "relay": False}, t, {}, {}, False, present=False)[0])
-        cold = dict(t, out=7.0)                                # 겨울 밤 취침은 그대로 끔
-        self.assertFalse(fc.decide(N, C, {"mode": "sleep", "relay": False}, cold, {}, {}, False, present=True)[0])
+        L = dict(C, sleep_on_delta=None)                       # 취침 큰 온도차 규칙을 끈 예전 동작 기준
+        self.assertFalse(fc.decide(N, L, {"mode": "sleep", "relay": False}, t, {}, {}, False, present=False)[0])
+        cold = dict(t, out=7.0)                                # 겨울 밤 취침(예전 동작)은 끔
+        self.assertFalse(fc.decide(N, L, {"mode": "sleep", "relay": False}, cold, {}, {}, False, present=True)[0])
+        on, why, _ = fc.decide(N, C, {"mode": "sleep", "relay": False}, cold, {}, {}, False, present=True)
+        self.assertTrue(on); self.assertIn("취침", why)        # 지금 기본: 차 3.0 >= 2.0 이면 취침에도 켬
 
     def test_temps_from_staleness(self):
         lat = {"내부1층": {"temp": 24.0, "time_ms": (N - 60) * 1000}, "다락": {"temp": 26.0, "time_ms": (N - 3600) * 1000}}

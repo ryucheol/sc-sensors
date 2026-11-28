@@ -5,7 +5,8 @@
 자동: 난방(comfort) 모드에서만, 다락−1층 온도차가 on_delta(1.0) 이상이면 켬, off_delta(0.3) 이하면 끔(띠 제어).
       히터가 꺼진 동안에도 돈다(실측: 히터가 꺼져 있을 때 성층이 더 큼 — 중앙값 0.9 vs 가동 중 0.6, 선풍기로 0.4).
       도착 예열(무인 comfort)에도 돌아 1층이 빨리 목표에 닿고 천장 쪽 열손실이 준다.
-      취침(소음·다락 취침)·동파(무인, 히터 거의 안 돎)에선 끔. require_heater=true 면 히터 가동(+run_after_min분) 중만.
+      취침: 온도차가 아주 클 때만 sleep_on_delta(2.0) 이상 켬, sleep_off_delta(1.0) 이하 끔(사용자 11-29: 소음보다
+      다락 더위로 깨는 게 문제). sleep_on_delta를 null로 두면 예전처럼 취침에선 끔. 동파(무인, 히터 거의 안 돎)에선 끔. require_heater=true 면 히터 가동(+run_after_min분) 중만.
 더위: 재실(presence_state.json, 휴대폰 핫스팟 감지)이고 히터가 꺼져 있을 때 1층 hot_on_c(28) 이상이면 켬,
       hot_off_c(27) 이하면 끔. 모든 모드(취침 포함) — 여름 밤 더위용. 무인일 땐 안 돎(선풍기는 공기를 식히지 않음).
 여름·냉방 혼합: 재실이고 바깥(바닥외부)이 summer_out_c(22) 이상이면 모드와 무관하게(취침 포함) 성층 해소 규칙을 적용
@@ -28,7 +29,8 @@ P = {k: os.path.join(BASE, v) for k, v in {
     "presence": "presence_state.json"}.items()}
 DEFAULTS = {"enabled": True, "on_delta": 1.0, "off_delta": 0.3, "require_heater": False, "run_after_min": 5,
             "modes": ["comfort"], "manual_hold_h": 4, "sensor_stale_min": 10,
-            "hot_on_c": 28.0, "hot_off_c": 27.0, "hot_need_presence": True, "summer_out_c": 22.0}
+            "hot_on_c": 28.0, "hot_off_c": 27.0, "hot_need_presence": True, "summer_out_c": 22.0,
+            "sleep_on_delta": 2.0, "sleep_off_delta": 1.0}
 
 
 def load(path, default=None):
@@ -77,7 +79,8 @@ def decide(now, c, status, temps, cmd, st, cur_on, present=None):
     mode = status.get("mode")
     o = temps.get("out")
     summer = bool(present) and o is not None and o >= c["summer_out_c"]   # 여름 재실(에어컨 냉기가 1층에 고임)
-    if mode not in c["modes"] and not summer:
+    sleep_mix = mode == "sleep" and c.get("sleep_on_delta") is not None and mode not in c["modes"]
+    if mode not in c["modes"] and not summer and not sleep_mix:
         return False, "자동: %s 모드라 끔" % (mode or "?"), st
     f, a = temps.get("floor"), temps.get("attic")
     if f is None or a is None:
@@ -87,12 +90,16 @@ def decide(now, c, status, temps, cmd, st, cur_on, present=None):
         heat = bool(status.get("relay")) or (now - st.get("heater_on_ts", 0) <= c["run_after_min"] * 60)
         if not heat:
             return False, "자동: 히터 꺼짐(%d분 넘음), 차 %.1f" % (c["run_after_min"], d), st
+    on_d, off_d, tag = c["on_delta"], c["off_delta"], ""
+    if summer and mode not in c["modes"]:
+        tag = "(여름·냉방 혼합)"
+    elif sleep_mix:
+        on_d, off_d, tag = c["sleep_on_delta"], c.get("sleep_off_delta", 1.0), "(취침, 큰 온도차만)"
     if cur_on:
-        on = d > c["off_delta"]
+        on = d > off_d
     else:
-        on = d >= c["on_delta"]
-    return on, "자동%s: 다락−1층 %.1f°C (켬≥%.1f / 끔≤%.1f)" % (
-        "(여름·냉방 혼합)" if summer and mode not in c["modes"] else "", d, c["on_delta"], c["off_delta"]), st
+        on = d >= on_d
+    return on, "자동%s: 다락−1층 %.1f°C (켬≥%.1f / 끔≤%.1f)" % (tag, d, on_d, off_d), st
 
 
 def temps_from(latest, now, stale_min):
