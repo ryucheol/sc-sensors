@@ -7,7 +7,7 @@ TV 브라우저에서 http://10.42.0.1:8080 을 열면 히터·온도·예보를
 - /api/status : 상태 JSON(30초마다 페이지가 가져감)
 - /radio.aac  : KBS 클래식 FM(1FM) 중계 — tv_radio_on 파일이 있을 때만. KBS가 주는 서명 주소(HLS)를 매번 새로 받아
                 ffmpeg로 형식만 바꿔(-c:a copy, 재압축 없음) ADTS AAC로 흘려보낸다(약 190kbps ≈ 시간당 85MB).
-                동시에 2개까지, 라디오를 끄면(파일 삭제) 10초 안에 끊는다.
+                동시에 3개까지, 라디오를 끄거나 방송을 바꾸면 2초 안에 끊는다.
 """
 import ipaddress, json, os, subprocess, sys, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,11 +18,49 @@ PORT = int(os.environ.get("TV_DASH_PORT", "8080"))
 ALLOW = [ipaddress.ip_network(n) for n in ("10.42.0.0/24", "100.64.0.0/10", "127.0.0.0/8", "fd7a:115c:a1e0::/48", "::1/128")]
 SERIES_H = 24          # 그래프 시간
 SERIES_STEP_MIN = 5    # 그래프 간격
-RADIO_FLAG = os.path.join(BASE, "tv_radio_on")
-KBS_API = "https://cfpwwwapi.kbs.co.kr/api/v1/landing/live/channel_code/24"   # 24 = 1FM(클래식 FM)
-RADIO_MAX = 2
-KBS_NOW = "https://static.api.kbs.co.kr/mediafactory/v1/schedule/onair_now?rtype=json&local_station_code=00&channel_code=24"
-_prog = {"ts": 0, "v": None}
+RADIO_FLAG = os.path.join(BASE, "tv_radio_on")   # 내용 첫 줄 = 방송 id(radio_stations.py)
+sys.path.insert(0, HERE)
+import radio_stations as rs                        # noqa: E402
+_icy = {}                                          # 방송 id → (시각, 곡 제목)
+_vis = {}                                          # 접속 주소 → 마지막 화면 보임 상태(visible/hidden)
+
+
+def radio_station():
+    """켜져 있으면 방송 id, 꺼져 있으면 None."""
+    try:
+        return rs.parse_flag(open(RADIO_FLAG, encoding="utf-8").read())
+    except OSError:
+        return None
+
+
+def icy_now(sid):
+    """ICY 방송의 지금 곡 제목(30초 캐시). 메타데이터 한 덩어리만 읽고 끊는다(한 번에 수 KB)."""
+    st = rs.STATIONS.get(sid) or {}
+    if st.get("kind") != "icy":
+        return None
+    t0, v = _icy.get(sid, (0, None))
+    if time.time() - t0 < 30:
+        return v
+    try:
+        req = urllib.request.Request(st["url"], headers={"Icy-MetaData": "1", "User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            mi = int(r.headers.get("icy-metaint") or 0)
+            if mi:
+                r.read(mi)
+                n = r.read(1)[0] * 16
+                raw = r.read(n).rstrip(b"\x00")
+                try: meta = raw.decode("utf-8")
+                except UnicodeDecodeError: meta = raw.decode("latin-1")
+                v = rs.icy_title(meta)
+    except Exception:
+        pass
+    _icy[sid] = (time.time(), v)
+    return v
+KBS_API = "https://cfpwwwapi.kbs.co.kr/api/v1/landing/live/channel_code/%s"   # 24 = 1FM(클래식), 21 = 1라디오
+MBC_API = "https://sminiplay.imbc.com/aacplay.ashx?agent=webapp&channel=%s"     # sfm = 표준FM
+RADIO_MAX = 3
+KBS_NOW = "https://static.api.kbs.co.kr/mediafactory/v1/schedule/onair_now?rtype=json&local_station_code=00&channel_code=%s"
+_progs = {}                                        # KBS 채널 → {"ts", "v"}
 
 
 def hhmm(t):
@@ -52,15 +90,16 @@ def parse_prog(d, now_hhmm):
             "start": hhmm(s.get("service_start_time")), "end": hhmm(s.get("service_end_time")), "next": nxt}
 
 
-def kbs_prog():
-    """지금 클래식 FM 프로그램(5분 캐시, 실패하면 이전 값)."""
+def kbs_prog(code=24):
+    """지금 KBS 채널(code) 프로그램(5분 캐시, 실패하면 이전 값)."""
+    _prog = _progs.setdefault(code, {"ts": 0, "v": None})
     now = time.time()
     if now - _prog["ts"] < 300 and _prog["v"] is not None:
         v = _prog["v"]
         if not v.get("end") or time.strftime("%H:%M") < v["end"] or v["end"] < v.get("start", ""):
             return v
     try:
-        with urllib.request.urlopen(KBS_NOW, timeout=10) as r:
+        with urllib.request.urlopen(KBS_NOW % code, timeout=10) as r:
             v = parse_prog(json.load(r), time.strftime("%H%M"))
         _prog.update(ts=now, v=v)
     except Exception:
@@ -69,9 +108,25 @@ def kbs_prog():
 _radio_n = [0]; _radio_lock = threading.Lock()
 
 
-def kbs_url():
+def mbc_url(ch):
+    """MBC 라디오 재생 주소(API가 HLS 주소를 글자로 돌려줌)."""
+    req = urllib.request.Request(MBC_API % ch, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        u = r.read().decode("utf-8", "replace").strip()
+    if not u.startswith("http"):
+        raise RuntimeError("MBC 주소 없음")
+    return u
+
+
+def stream_url(st):
+    if st["kind"] == "kbs": return kbs_url(st.get("code", 24))
+    if st["kind"] == "mbc": return mbc_url(st["ch"])
+    return st["url"]
+
+
+def kbs_url(code=24):
     """KBS 클래식 FM 재생 주소(서명이 붙어 시간이 지나면 만료 → 매번 새로)."""
-    with urllib.request.urlopen(KBS_API, timeout=15) as r:
+    with urllib.request.urlopen(KBS_API % code, timeout=15) as r:
         d = json.load(r)
     items = d.get("channel_item") or []
     for it in items:
@@ -134,6 +189,17 @@ def series(now_ts):
     return out
 
 
+def radio_info():
+    sid = radio_station()
+    if not sid:
+        return {"radio": False, "radio_st": None, "radio_name": None, "radio_icon": None, "radio_prog": None, "radio_track": None}
+    st = rs.STATIONS[sid]
+    return {"radio": True, "radio_st": sid, "radio_name": st["name"],
+            "radio_icon": rs.ICON.get(st.get("group"), "📻"),
+            "radio_prog": kbs_prog(st.get("code", 24)) if st["kind"] == "kbs" else None,
+            "radio_track": icy_now(sid)}
+
+
 def status():
     now_ts = time.time()
     hs = jload("heater_status.json", {}) or {}
@@ -153,8 +219,7 @@ def status():
         "aux": jload("aux_status.json", {}) or {},
         "forecast": {"hourly": hourly, "daily": fc.get("daily") or {}, "base": fc.get("base")},
         "series": series(now_ts),
-        "radio": os.path.exists(RADIO_FLAG),
-        "radio_prog": kbs_prog() if os.path.exists(RADIO_FLAG) else None,
+        **radio_info(),
     }
 
 
@@ -206,14 +271,27 @@ class H(BaseHTTPRequestHandler):
             return self._send(204, b"", "text/plain")
         if path == "/api/status":
             try:
+                q = self.path.split("?", 1)[1] if "?" in self.path else ""
+                vis = dict(kv.split("=", 1) for kv in q.split("&") if "=" in kv).get("vis")
+                ip = self.client_address[0]
+                if vis and _vis.get(ip) != vis:
+                    _vis[ip] = vis
+                    fn = os.path.join(BASE, "tv_vis.log")
+                    old = open(fn, encoding="utf-8").readlines()[-99:] if os.path.exists(fn) else []
+                    open(fn, "w", encoding="utf-8").writelines(old + ["%s %s %s\n" % (time.strftime("%m-%d %H:%M:%S"), ip, vis)])
+            except Exception:
+                pass
+            try:
                 return self._send(200, json.dumps(status(), ensure_ascii=False), "application/json; charset=utf-8")
             except Exception as e:
                 return self._send(500, json.dumps({"error": str(e)}), "application/json")
         return self._send(404, "not found", "text/plain; charset=utf-8")
 
     def _radio(self):
-        if not os.path.exists(RADIO_FLAG):
+        sid = radio_station()
+        if not sid:
             return self._send(404, "radio off", "text/plain; charset=utf-8")
+        st = rs.STATIONS[sid]
         with _radio_lock:
             if _radio_n[0] >= RADIO_MAX:
                 return self._send(503, "busy", "text/plain; charset=utf-8")
@@ -221,14 +299,15 @@ class H(BaseHTTPRequestHandler):
         p = None
         try:
             try:
-                url = kbs_url()
+                url = stream_url(st)
             except Exception as e:
-                return self._send(502, "KBS: %s" % e, "text/plain; charset=utf-8")
+                return self._send(502, "%s: %s" % (st["name"], e), "text/plain; charset=utf-8")
+            fmt = "adts" if st["fmt"] == "aac" else "mp3"
             p = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-reconnect", "1", "-reconnect_streamed", "1",
-                                  "-reconnect_delay_max", "5", "-i", url, "-vn", "-c:a", "copy", "-f", "adts", "-"],
+                                  "-reconnect_delay_max", "5", "-i", url, "-vn", "-c:a", "copy", "-f", fmt, "-"],
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             self.send_response(200)
-            self.send_header("Content-Type", "audio/aac")
+            self.send_header("Content-Type", "audio/aac" if fmt == "adts" else "audio/mpeg")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             chk = time.time()
@@ -237,9 +316,9 @@ class H(BaseHTTPRequestHandler):
                 if not b:
                     break
                 self.wfile.write(b)
-                if time.time() - chk > 10:
+                if time.time() - chk > 2:
                     chk = time.time()
-                    if not os.path.exists(RADIO_FLAG):
+                    if radio_station() != sid:      # 꺼졌거나 다른 방송으로 바뀜 → 끊음(페이지가 새로 연결)
                         break
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass

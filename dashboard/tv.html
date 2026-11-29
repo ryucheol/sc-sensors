@@ -21,7 +21,8 @@
   #date { font-size: 1.6vw; color: var(--dim); margin-left: 1.2vw; }
   #upd { font-size: 1.2vw; color: var(--dim); text-align: right; }
   #upd.stale { color: var(--warn); }
-  #radioInfo { font-size: 1.5vw; color: #c9b6ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
+  #radioInfo { font-size: 1.5vw; color: #c9b6ff; white-space: nowrap; overflow: hidden; max-width: 55%; flex: 1; margin: 0 2vw; }
+  #radioInfo .mq { display: inline-block; will-change: transform; }
   #radioInfo .nx { color: var(--dim); font-size: 1.1vw; margin-left: 1vw; }
 
   /* 온도 */
@@ -142,7 +143,7 @@ function temp(id, s, now) {
 
 function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
 // KBS 클래식 FM(Pi 중계 /radio.aac): 상태의 radio가 켜지면 틀고, 꺼지면 멈추고 연결을 끊는다(데이터 절약).
-var radioOn = false, radioRetry = 0;
+var radioOn = false, radioRetry = 0, radioSt = null;
 function radioEl() {
   var a = document.getElementById("radio");
   if (!a) {
@@ -153,22 +154,56 @@ function radioEl() {
   return a;
 }
 function radioStart() {
-  var a = radioEl(); a.src = "/radio.aac?" + Date.now();
+  var a = radioEl(); a.src = "/radio.aac?" + (radioSt || "") + "-" + Date.now();
   try { var p = a.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
 }
 function radioAgain() { if (radioOn) { clearTimeout(radioRetry); radioRetry = setTimeout(radioStart, 8000); } }
-function radioSync(want) {
+function radioSync(want, st) {
   var a = document.getElementById("radio");
+  if (document.hidden) {                      // 다른 앱이 앞에 있음 → 소리 멈춤(돌아오면 이어서)
+    radioSt = st; radioOn = !!want;
+    if (a && !a.paused) { a.pause(); a.removeAttribute("src"); a.load(); }
+    return;
+  }
+  if (want && radioOn && st !== radioSt) { radioSt = st; radioStart(); return; }   // 방송 바뀜
+  radioSt = st;
   if (want && !radioOn) { radioOn = true; radioStart(); }
   else if (want && a && a.paused) { radioStart(); }
   else if (!want && radioOn) { radioOn = false; clearTimeout(radioRetry); if (a) { a.pause(); a.removeAttribute("src"); a.load(); } }
 }
+// 곡명이 칸보다 길면 흐르게: 내용이 바뀔 때만 다시 잰다(30초마다 새로고침해도 움직임이 끊기지 않게)
+var riHtml = null;
+function setRadioInfo(ri, html) {
+  if (html === riHtml) return;
+  riHtml = html;
+  ri.innerHTML = html ? '<span class="mq">' + html + "</span>" : "";
+  var m = ri.querySelector(".mq");
+  if (!m) return;
+  setTimeout(function () {
+    var over = m.scrollWidth - ri.clientWidth;
+    var k = document.getElementById("mqk");
+    if (!k) { k = document.createElement("style"); k.id = "mqk"; document.head.appendChild(k); }
+    if (over <= 4) { m.style.animation = ""; return; }
+    k.textContent = "@keyframes mq{0%,12%{transform:translateX(0)}88%,100%{transform:translateX(-" + (over + 20) + "px)}}";
+    var sec = Math.max(12, Math.round((over + 20) / 35));      // 초당 약 35px
+    m.style.animation = "mq " + sec + "s ease-in-out infinite alternate";
+  }, 50);
+}
+document.addEventListener("visibilitychange", function () {
+  load();                                     // 바로 상태를 다시 받아 라디오를 멈추거나 이어 틀고, 서버에 vis를 알림
+  if (!document.hidden && radioOn) { var a = document.getElementById("radio"); if (!a || a.paused) radioStart(); }
+});
 function render(d) {
   last = d;
-  radioSync(!!d.radio);
-  var rp = d.radio_prog, ri = $("radioInfo");
-  ri.innerHTML = d.radio ? "🎻 KBS 클래식 FM" + (rp && rp.title ? " · " + esc(rp.title) + (rp.end ? " (~" + rp.end + ")" : "") +
-    (rp.next ? '<span class="nx">다음: ' + esc(rp.next) + "</span>" : "") : "") : "";
+  radioSync(!!d.radio, d.radio_st);
+  var rp = d.radio_prog, ri = $("radioInfo"), info = "";
+  if (d.radio) {
+    info = (d.radio_icon || "📻") + " " + esc(d.radio_name || "라디오");
+    if (d.radio_track) info += " · " + esc(d.radio_track);
+    else if (rp && rp.title) info += " · " + esc(rp.title) + (rp.end ? " (~" + rp.end + ")" : "") +
+      (rp.next ? '<span class="nx">다음: ' + esc(rp.next) + "</span>" : "");
+  }
+  setRadioInfo(ri, info);
   var now = d.now, h = d.heater || {}, st = d.state || {}, s = d.sensors || {};
   temp("floor", s["내부1층"], now); temp("attic", s["다락"], now); temp("out", s["바깥외부"] || s["바닥외부"], now);
 
@@ -304,7 +339,7 @@ function drawChart(rows, now) {
 
 function load() {
   var x = new XMLHttpRequest();
-  x.open("GET", "/api/status?" + Date.now());
+  x.open("GET", "/api/status?vis=" + (document.hidden ? "hidden" : "visible") + "&t=" + Date.now());
   x.timeout = 15000;
   x.onload = function () { if (x.status === 200) { try { render(JSON.parse(x.responseText)); } catch (e) { $("upd").textContent = "표시 오류: " + e; } } };
   x.onerror = x.ontimeout = function () { $("upd").textContent = "⚠ Pi 연결 안 됨 — 다시 시도 중"; $("upd").classList.add("stale"); };

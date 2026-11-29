@@ -142,5 +142,20 @@ class TvCommand(unittest.TestCase):
         self.assertNotIn("8080", off)
 
 
+class RadioCommand(unittest.TestCase):
+    def test_args(self):
+        self.assertEqual(bot.tv_args("TV 라디오"), ["--radio", "on"])
+        self.assertEqual(bot.tv_args("TV 라디오 끔"), ["--radio", "off"])
+        self.assertEqual(bot.tv_args("TV 라디오 3 Venice"), ["--radio", "3 venice"])
+        self.assertEqual(bot.tv_args("TV 라디오 다음"), ["--radio", "다음"])
+
+    def test_keyboard_and_close(self):
+        r = bot.execute("⌨ 버튼 닫기")
+        self.assertEqual(r.markup, {"remove_keyboard": True})
+        kb = bot.radio_keyboard()
+        texts = [b["text"] for row in kb["keyboard"] for b in row]
+        self.assertIn("라디오 3 Venice", texts); self.assertIn("라디오 끔", texts)
+
+
 if __name__ == "__main__":
     unittest.main()

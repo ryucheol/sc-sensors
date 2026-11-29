@@ -34,11 +34,11 @@ ALWAYS_OK = ("상태", "경보", "도움", "현황", "센서")                  
 
 SLASH = {"start": "도움", "help": "도움", "status": "상태", "heat": "난방", "frost": "동파", "sleep": "취침",
          "arrive": "도착", "check": "점검", "weather": "기상", "alarms": "경보", "alarm": "경보",
-         "fan": "선풍기", "share": "공유", "sensors": "센서", "aux": "보조", "wake": "아침", "chime": "시보", "light": "다락등", "lights": "불", "tv": "TV"}
-WORDS = {"도움": "도움", "도움말": "도움", "help": "도움", "?": "도움", "경보": "경보", "알람": "경보", "tv": "TV", "티비": "TV"}
+         "fan": "선풍기", "share": "공유", "sensors": "센서", "aux": "보조", "wake": "아침", "chime": "시보", "light": "다락등", "lights": "불", "tv": "TV", "radio": "라디오"}
+WORDS = {"도움": "도움", "도움말": "도움", "help": "도움", "?": "도움", "경보": "경보", "알람": "경보", "tv": "TV", "티비": "TV", "radio": "라디오"}
 BOT_COMMANDS = [("status", "지금 상태"), ("sensors", "센서 온도·습도"), ("alarms", "켜진 경보"), ("heat", "난방 [ON] [OFF]"),
                 ("frost", "동파 [ON]"), ("sleep", "취침 [ON]"), ("arrive", "도착 HH:MM [내일] / 도착 취소"),
-                ("fan", "선풍기 켜|꺼|자동"), ("aux", "보조히터 켜|꺼|자동"), ("wake", "아침 난방 예약 06:00 [온도] / 끔"), ("share", "공유 [1시간] [100MB] / 끔 / 상태"), ("chime", "시보 켜|끔"), ("light", "다락등 켜|꺼"), ("lights", "불 켜|꺼 <등|1층|전체> / 불 상태"), ("tv", "TV 대시보드 켜|끔"),
+                ("fan", "선풍기 켜|꺼|자동"), ("aux", "보조히터 켜|꺼|자동"), ("wake", "아침 난방 예약 06:00 [온도] / 끔"), ("share", "공유 [1시간] [100MB] / 끔 / 상태"), ("chime", "시보 켜|끔"), ("light", "다락등 켜|꺼"), ("lights", "불 켜|꺼 <등|1층|전체> / 불 상태"), ("tv", "TV 대시보드 켜|끔"), ("radio", "TV 라디오: 방송 버튼판·목록·끔"),
                 ("check", "히터 점검"), ("weather", "기상청 → 시트 갱신"), ("help", "도움말")]
 
 HELP = """🏠 동지집 봇 명령 (Pi 터미널에서도 같음. 시트 '명령' 탭은 캘린더 도착 중계만)
@@ -60,11 +60,13 @@ HELP = """🏠 동지집 봇 명령 (Pi 터미널에서도 같음. 시트 '명�
 • 불 / 불 켜 싱크대등 / 불 꺼 1층 / 불 꺼(전체) / 불 목록 — 433 MHz 전등 + 다락등. 동파(떠날 때)면 모두 끔
   불 기록 <등> — 리모컨 켜기→끄기 버튼을 눌러 코드 저장 · 불 학습 <등> — 수신기 학습 버튼 3번 직후 보내기
 • TV / TV 끔 — 거실 TV(구글 TV)에 난방 대시보드 캐스트 / 닫기 (TV가 꺼져 있으면 실패)
-• TV 라디오 / TV 라디오 끔 — 대시보드에 KBS 클래식 FM 소리 함께(시간당 약 85MB)
+• TV 라디오 / TV 라디오 끔 — 대시보드에 클래식 라디오 소리 함께(시간당 60~85MB)
+• 라디오 — 방송 버튼판 열기(누르면 바로 바뀜) / 라디오 목록 / 라디오 3 / 라디오 YTN / 라디오 다음 / 라디오 끔
+  (클래식 1~4: KBS·WQXR·Venice·Classique, 뉴스 5~8: KBS1라디오·MBC표준·YTN·CBS표준)
 • 시보 / 시보 켜 / 시보 끔 — Home Mini 시각·실내온도 안내(난방 모드 07~22시 정각·30분)
 • 조리 / 환기 — 열모델 학습에서 뺄 구간 기록(기본 조리 60분·환기 20분)
   예: 조리 40분 / 조리 끝 / 환기 12:30~12:50(지난 구간) / 조리 목록
-/로 시작해도 됩니다: /status /sensors /heat 25 /arrive 16:00 /fan /aux /wake /share /chime /light /lights /tv"""
+/로 시작해도 됩니다: /status /sensors /heat 25 /arrive 16:00 /fan /aux /wake /share /chime /light /lights /tv /radio"""
 
 
 def log(msg):
@@ -136,8 +138,28 @@ def tv_args(cmd):
     rest = cmd.split(" ", 1)[1].strip().lower() if " " in cmd else ""
     if rest.startswith("라디오") or rest.startswith("radio"):
         sub = rest.split(" ", 1)[1].strip() if " " in rest else ""
-        return ["--radio", "off" if sub in TV_OFF else "on"]
+        first = sub.split(" ", 1)[0] if sub else ""
+        return ["--radio", "off" if first in TV_OFF else (sub or "on")]
     return ["--stop"] if rest in TV_OFF else []
+
+
+class Reply(str):
+    """답장 글자 + 텔레그램 reply_markup(버튼판). str처럼 쓰이고 poll_once가 markup을 붙여 보낸다."""
+    markup = None
+
+
+def with_markup(text, markup):
+    r = Reply(text); r.markup = markup
+    return r
+
+
+def radio_keyboard():
+    try:
+        sys.path.insert(0, os.path.join(REPO, "dashboard"))
+        import radio_stations as rs
+        return rs.keyboard()
+    except Exception:
+        return None
 
 
 def tv_cast(cmd, run=None):
@@ -146,7 +168,8 @@ def tv_cast(cmd, run=None):
     run = run or subprocess.run
     try:
         r = run([CAST_PY, TV_CAST] + tv_args(cmd), capture_output=True, text=True, timeout=80, cwd=REPO)
-        out = ((r.stdout or "").strip().splitlines() or [""])[-1]
+        lines = (r.stdout or "").strip().splitlines() or [""]
+        out = "\n".join(lines) if tv_args(cmd)[:1] == ["--radio"] else lines[-1]   # 라디오 목록은 전부
         if r.returncode == 0: return "✅ " + (out or "완료") + ("" if tv_args(cmd) else "\n화면: http://10.42.0.1:8080")
         return "⚠ TV " + (out or ("실패(코드 %s)" % r.returncode))
     except Exception as e:
@@ -158,7 +181,16 @@ def execute(cmd):
     verb = cmd.split(" ", 1)[0]
     if verb == "도움": return HELP
     if verb == "경보": return alarms_text()
-    if verb.upper() == "TV": return tv_cast(cmd)
+    if verb == "⌨":                                 # 라디오 버튼판 닫기
+        return with_markup("버튼을 닫았습니다. 다시 열려면 '라디오'", {"remove_keyboard": True})
+    if verb == "라디오":                             # 버튼 글자 '라디오 3 Venice' 등 → 'TV 라디오 …'
+        cmd = "TV " + cmd; verb = "TV"
+    if verb.upper() == "TV":
+        out = tv_cast(cmd)
+        if tv_args(cmd)[:1] == ["--radio"]:
+            kb = radio_keyboard()
+            if kb: return with_markup(out, kb)
+        return out
     scp = load_scp()
     with open(CMD_LOCK, "a") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
@@ -217,7 +249,11 @@ def poll_once(tok, allowed, offset, urlopen=None, runner=execute, timeout=POLL_T
             r = handle(u, allowed, time.time(), runner)
         except Exception as e:
             log("처리 오류: %s" % e); r = None
-        if r:
+        if r and getattr(r[1], "markup", None):
+            try: tg._call(tok, "sendMessage", {"chat_id": r[0], "text": str(r[1])[:4000],
+                                               "reply_markup": json.dumps(r[1].markup, ensure_ascii=False)}, urlopen)
+            except Exception as e: log("답장 실패: %s" % tg._mask(e, tok))
+        elif r:
             try: tg._send_now(tok, r[0], r[1], urlopen=urlopen)
             except Exception as e: log("답장 실패: %s" % tg._mask(e, tok))
     return offset

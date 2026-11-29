@@ -4,7 +4,8 @@
   tv_cast.py          # 대시보드 띄우기(DashCast)
   tv_cast.py --stop   # 대시보드 닫기
   tv_cast.py --list   # 찾은 캐스트 기기 목록
-  tv_cast.py --radio on|off  # KBS 클래식 FM 켜기(대시보드가 안 떠 있으면 띄움)/끄기 — 페이지가 30초 안에 반영
+  tv_cast.py --radio on|off|목록|다음|이전|<번호·방송>  # 라디오 켜기(대시보드가 안 떠 있으면 띄움)/끄기/목록/고르기
+                                        #   방송: radio_stations.py(클래식 1~4, 뉴스 5~8) — 30초 안에 반영
 띄우면 tv_dash_wanted 를 만들어 tv_keep.py(cron)가 화면보호기로 넘어갈 때 다시 띄우게 하고, --stop이면 지운다.
 
 TV 고르기(검색은 연결이 끝날 때까지 켜 둔다 — 먼저 끄면 연결 실패): 오디오 전용(Home Mini 등)은 제외하고, 이름·모델·제조사에 TV_CAST_NAME(기본 "TCL")이
@@ -31,10 +32,22 @@ def find_tv(timeout=12):
 RADIO = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tv_radio_on")
 
 
-def radio(on):
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import radio_stations as rs  # noqa: E402
+
+
+def radio_now():
+    try:
+        return rs.parse_flag(open(RADIO, encoding="utf-8").read())
+    except OSError:
+        return None
+
+
+def radio(on, sid=None):
     try:
         if on:
-            open(RADIO, "w").write(time.strftime("%Y-%m-%d %H:%M:%S\n"))
+            sid = sid or radio_now() or rs.DEFAULT
+            open(RADIO, "w", encoding="utf-8").write("%s\n%s\n" % (sid, time.strftime("%Y-%m-%d %H:%M:%S")))
         elif os.path.exists(RADIO):
             os.remove(RADIO)
     except OSError:
@@ -44,14 +57,23 @@ def radio(on):
 def main():
     if "--radio" in sys.argv:
         i = sys.argv.index("--radio")
-        on = (sys.argv[i + 1] if len(sys.argv) > i + 1 else "on") not in ("off", "끔", "꺼", "끄기", "0")
-        radio(on)
-        if not on:
-            print("라디오 끔 (30초 안에 멈춤)"); return 0
+        arg = sys.argv[i + 1] if len(sys.argv) > i + 1 else "on"
+        if arg in ("목록", "list"):
+            cur = radio_now()
+            print("라디오 방송 (지금: %s)\n%s" % (rs.STATIONS[cur]["name"] if cur else "꺼짐", rs.list_text(cur))); return 0
+        if arg in ("off", "끔", "꺼", "끄기", "0", "중지"):
+            radio(False); print("라디오 끔 (30초 안에 멈춤)"); return 0
+        if arg in ("다음", "next", "이전", "prev"):
+            arg = rs.step(radio_now() or rs.DEFAULT, 1 if arg in ("다음", "next") else -1)
+        sid = None if arg in ("on", "켜", "켬") else rs.resolve(arg)
+        if arg not in ("on", "켜", "켬") and not sid:
+            print("모르는 방송: %s — 'TV 라디오 목록'으로 확인" % arg); return 2
+        radio(True, sid)
+        name = rs.STATIONS[radio_now()]["name"]
         if os.path.exists(WANT):
-            print("라디오 켬: KBS 클래식 FM (TV 화면이 30초 안에 틀기 시작)"); return 0
-        sys.argv = [a for a in sys.argv if a not in ("--radio", "on")]
-        print("라디오 켬: KBS 클래식 FM — 대시보드부터 띄움")
+            print("라디오 켬: %s (TV가 30초 안에 바꿔 틂)" % name); return 0
+        sys.argv = sys.argv[:i]
+        print("라디오 켬: %s — 대시보드부터 띄움" % name)
     tv, allc, br = find_tv()
     try:
         return run(tv, allc)

@@ -1,0 +1,112 @@
+# -*- coding: utf-8 -*-
+"""TV 대시보드 라디오 방송 목록(순수 데이터) — tv_dash.py(중계·곡 정보), tv_cast.py(선택), 텔레그램 버튼이 같이 쓴다.
+
+11-29 Pi에서 시험:
+- 클래식: 곡 정보(ICY StreamTitle)를 주는 곳은 WQXR·Venice Classic·Radio Classique. KBS 클래식 FM은 곡 정보가 없어
+  편성표의 프로그램 이름만. Radio Swiss Classic·Klassik Radio는 ICY에 방송 이름만 실려 뺐다. BBC Radio 3는 국내 접속 불가.
+- 뉴스·시사: KBS 1라디오(API, 192kbps)·MBC 표준FM(API, 64kbps)·YTN·CBS 표준FM(고정 주소) 재생 확인.
+  SBS 러브FM은 주소는 받지만 ffprobe 재생 실패(추가 조건 추정) → 뺌.
+종류(kind): kbs = KBS API로 서명 주소(code=채널), mbc = MBC API(ch), hls = 고정 HLS 주소, icy = Icecast MP3(곡 정보).
+"""
+
+STATIONS = {   # 넣은 순서 = 번호(1부터)
+    "kbs":       {"name": "KBS 클래식 FM", "group": "클래식", "kind": "kbs", "code": 24, "fmt": "aac", "btn": "KBS클래식",
+                  "note": "KBS 공영, 우리말 진행 · 프로그램 이름 · 약 85MB/시간"},
+    "wqxr":      {"name": "WQXR 뉴욕", "group": "클래식", "kind": "icy", "fmt": "mp3", "btn": "WQXR",
+                  "url": "https://stream.wqxr.org/wqxr",
+                  "note": "뉴욕 공영 클래식(청취자 후원), 영어 진행 · 곡 제목 · 약 58MB/시간"},
+    "venice":    {"name": "Venice Classic", "group": "클래식", "kind": "icy", "fmt": "mp3", "btn": "Venice",
+                  "url": "https://uk2.streamingpulse.com/ssl/vcr1",
+                  "note": "이탈리아 클래식 전문, 진행 거의 없음 · 곡 제목·연주자 · 약 58MB/시간"},
+    "classique": {"name": "Radio Classique", "group": "클래식", "kind": "icy", "fmt": "mp3", "btn": "Classique",
+                  "url": "https://radioclassique.ice.infomaniak.ch/radioclassique-high.mp3",
+                  "note": "프랑스 민영(광고·뉴스 있음), 프랑스어 · 곡 제목 · 약 58MB/시간"},
+    "kbs1":      {"name": "KBS 1라디오", "group": "뉴스", "kind": "kbs", "code": 21, "fmt": "aac", "btn": "KBS1라디오",
+                  "note": "KBS 공영 뉴스·시사 · 프로그램 이름 · 약 90MB/시간"},
+    "mbc":       {"name": "MBC 표준FM", "group": "뉴스", "kind": "mbc", "ch": "sfm", "fmt": "aac", "btn": "MBC표준",
+                  "note": "MBC 시사·교양 · 약 30MB/시간"},
+    "ytn":       {"name": "YTN 라디오", "group": "뉴스", "kind": "hls", "fmt": "aac", "btn": "YTN",
+                  "url": "https://radiolive.ytn.co.kr/radio/_definst_/20211118_fmlive/playlist.m3u8",
+                  "note": "뉴스 전문 · 약 58MB/시간"},
+    "cbs":       {"name": "CBS 표준FM", "group": "뉴스", "kind": "hls", "fmt": "aac", "btn": "CBS표준",
+                  "url": "https://m-aac.cbs.co.kr/mweb_cbs981/_definst_/cbs981.stream/playlist.m3u8",
+                  "note": "시사·교양 · 약 45MB/시간"},
+}
+DEFAULT = "kbs"
+ORDER = list(STATIONS)
+ICON = {"클래식": "🎻", "뉴스": "📻"}
+
+ALIASES = {
+    "kbs": "kbs", "케이비에스": "kbs", "클래식fm": "kbs", "1fm": "kbs", "kbs클래식": "kbs",
+    "wqxr": "wqxr", "뉴욕": "wqxr", "미국": "wqxr",
+    "venice": "venice", "베니스": "venice", "베네치아": "venice", "이탈리아": "venice",
+    "classique": "classique", "프랑스": "classique", "클라시크": "classique",
+    "kbs1": "kbs1", "kbs1라디오": "kbs1", "1라디오": "kbs1", "케이비에스1": "kbs1",
+    "mbc": "mbc", "엠비씨": "mbc", "mbc표준": "mbc", "표준fm": "mbc",
+    "ytn": "ytn", "와이티엔": "ytn",
+    "cbs": "cbs", "씨비에스": "cbs", "cbs표준": "cbs",
+}
+
+
+def resolve(word):
+    """방송 번호·이름·별칭 → id 또는 None (순수). '3', '3 Venice'(버튼 글자)도 받는다."""
+    w = (word or "").strip().lower()
+    first = w.split(" ", 1)[0] if w else ""
+    if first.isdigit() and 1 <= int(first) <= len(ORDER):
+        return ORDER[int(first) - 1]
+    return ALIASES.get(w.replace(" ", "")) or ALIASES.get(first)
+
+
+def step(cur, d):
+    """다음(d=1)/이전(d=-1) 방송 id (순수)."""
+    i = ORDER.index(cur) if cur in ORDER else -1
+    return ORDER[(i + d) % len(ORDER)]
+
+
+def label(sid):
+    return "%d %s" % (ORDER.index(sid) + 1, STATIONS[sid]["btn"])
+
+
+def list_text(cur=None):
+    out, grp = [], None
+    for k in ORDER:
+        s = STATIONS[k]
+        if s["group"] != grp:
+            grp = s["group"]; out.append("%s %s" % (ICON.get(grp, ""), grp))
+        out.append("%s %d. %s — %s" % ("▶" if k == cur else " ", ORDER.index(k) + 1, s["name"], s["note"]))
+    return "\n".join(out)
+
+
+def keyboard():
+    """텔레그램 버튼판(ReplyKeyboardMarkup): 누르면 '라디오 3 Venice' 같은 글자가 보내진다."""
+    rows, row = [], []
+    for k in ORDER:
+        row.append({"text": "라디오 " + label(k)})
+        if len(row) == 2:
+            rows.append(row); row = []
+    if row:
+        rows.append(row)
+    rows.append([{"text": "라디오 다음"}, {"text": "라디오 끔"}, {"text": "⌨ 버튼 닫기"}])
+    return {"keyboard": rows, "resize_keyboard": True}
+
+
+def parse_flag(text):
+    """tv_radio_on 내용 → 방송 id (첫 줄이 방송 id, 아니면 기본값 — 예전 형식은 시각만 적혀 있었음)."""
+    first = (text or "").strip().split("\n", 1)[0].strip()
+    return first if first in STATIONS else DEFAULT
+
+
+def icy_title(meta):
+    """ICY 메타데이터 문자열 → 곡 제목 또는 None (순수). 방송 이름만 실린 경우는 None."""
+    if not meta:
+        return None
+    i = meta.find("StreamTitle='")
+    if i < 0:
+        return None
+    rest = meta[i + 13:]
+    j = rest.find("';")
+    t = (rest[:j] if j >= 0 else rest.rstrip("'")).strip()
+    k = t.rfind(" {")                       # Venice: 끝의 '{+info: ...}' 안내 떼기
+    if k > 0 and t.endswith("}"):
+        t = t[:k].strip()
+    return t or None
