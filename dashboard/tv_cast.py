@@ -7,6 +7,7 @@
   tv_cast.py --radio on|off|목록|다음|이전|<번호·방송>  # 라디오 켜기(대시보드가 안 떠 있으면 띄움)/끄기/목록/고르기
                                         #   방송: radio_stations.py(클래식 1~4, 뉴스 5~8) — 30초 안에 반영
 띄우면 tv_dash_wanted 를 만들어 tv_keep.py(cron)가 화면보호기로 넘어갈 때 다시 띄우게 하고, --stop이면 지운다.
+--stop은 화면만 닫고 라디오 켜짐 상태는 남긴다(다시 띄우면 마지막 방송이 이어서). 소리를 끄려면 --radio off.
 
 TV 고르기(검색은 연결이 끝날 때까지 켜 둔다 — 먼저 끄면 연결 실패): 오디오 전용(Home Mini 등)은 제외하고, 이름·모델·제조사에 TV_CAST_NAME(기본 "TCL")이
 들어간 기기 → 없으면 첫 번째 영상 기기.
@@ -43,12 +44,26 @@ def radio_now():
         return None
 
 
+LAST = RADIO.replace("tv_radio_on", "tv_radio_last")    # 마지막으로 들은 방송(끈 뒤에도 남음)
+
+
+def radio_last():
+    try:
+        sid = open(LAST, encoding="utf-8").read().strip()
+        return sid if sid in rs.STATIONS else None
+    except OSError:
+        return None
+
+
 def radio(on, sid=None):
     try:
         if on:
-            sid = sid or radio_now() or rs.DEFAULT
+            sid = sid or radio_now() or radio_last() or rs.DEFAULT
             open(RADIO, "w", encoding="utf-8").write("%s\n%s\n" % (sid, time.strftime("%Y-%m-%d %H:%M:%S")))
+            open(LAST, "w", encoding="utf-8").write(sid + "\n")
         elif os.path.exists(RADIO):
+            cur = radio_now()
+            if cur: open(LAST, "w", encoding="utf-8").write(cur + "\n")
             os.remove(RADIO)
     except OSError:
         pass
@@ -110,7 +125,7 @@ def run(tv, allc, argv=None):
         print("TV를 찾지 못함(꺼져 있거나 네트워크 대기 꺼짐)"); return 2
     tv.wait(timeout=10)
     if "--stop" in argv:
-        want(False); radio(False)
+        want(False)          # 라디오 켜짐 상태는 그대로 → 다시 캐스트하면 마지막 방송이 이어 나옴(사용자 11-29)
         tv.quit_app(); print("닫음: %s" % tv.cast_info.friendly_name); return 0
     # DashCast가 이미 떠 있으면 새 URL을 무시하는 일이 있어(11-28) 먼저 닫고 새로 띄운다
     if tv.status and tv.status.app_id == "84912283":
