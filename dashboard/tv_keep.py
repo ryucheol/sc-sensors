@@ -72,7 +72,7 @@ def parse_state(out):
 
 def decide(pkg, wake):
     """(순수) → 'skip'(꺼짐) | 'poke'(키 보내기) | 'release'(손 떼기)."""
-    if wake in ("Asleep", "Dozing"):
+    if wake in ("Asleep", "Dozing") or not pkg:      # 맨 앞 앱을 못 읽었으면(전환 중 등) 이번엔 넘어감 — 지키기 해제 안 함
         return "skip"
     if pkg == CAST_PKG:
         return "poke"
@@ -123,8 +123,9 @@ def main_cast():
         if kind == "dash":
             return 0
         if kind == "ambient":
-            log("(adb 없음) 화면보호기(%s %s) → 다시 캐스트" % (app_id, name))
-            tv_cast.run(tv, allc, argv=[])
+            page = tv_cast.wanted_page()             # 시계를 띄워 둔 거면 시계로 되살림
+            log("(adb 없음) 화면보호기(%s %s) → 다시 캐스트(%s)" % (app_id, name, page or "대시보드"))
+            tv_cast.run(tv, allc, argv=tv_cast.page_argv(page))
             return 0
         release("(adb 없음) 다른 앱/홈(%s %s)" % (app_id, name))
         return 0

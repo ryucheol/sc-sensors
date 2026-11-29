@@ -78,14 +78,39 @@ def radio_station():
         return None
 
 
+_bg_run = set(); _bg_lock = threading.Lock()
+
+
+def bg_refresh(key, fn, wait=1.5):
+    """fn()을 따로 돌려 캐시를 갱신(같은 key는 한 번에 하나). 최대 wait초만 기다림 —
+    바깥 회선이 죽어도 /api/status가 KBS·ICY 응답(최대 10초)을 기다리며 늦어지지 않게(11-29)."""
+    with _bg_lock:
+        if key in _bg_run:
+            return
+        _bg_run.add(key)
+
+    def go():
+        try: fn()
+        except Exception: pass
+        finally:
+            with _bg_lock: _bg_run.discard(key)
+    t = threading.Thread(target=go, daemon=True); t.start(); t.join(wait)
+
+
 def icy_now(sid):
-    """ICY 방송의 지금 곡 제목(30초 캐시). 메타데이터 한 덩어리만 읽고 끊는다(한 번에 수 KB)."""
+    """ICY 방송의 지금 곡 제목(30초 캐시, 바깥 요청은 따로 돌림)."""
     st = rs.STATIONS.get(sid) or {}
     if st.get("kind") != "icy":
         return None
-    t0, v = _icy.get(sid, (0, None))
-    if time.time() - t0 < 30:
-        return v
+    if time.time() - _icy.get(sid, (0, None))[0] >= 30:
+        bg_refresh("icy:" + sid, lambda: _icy_fetch(sid, st))
+    return _icy.get(sid, (0, None))[1]
+
+
+def _icy_fetch(sid, st):
+    """메타데이터 한 덩어리만 읽고 끊는다(한 번에 수 KB). 실패해도 시각은 남겨 30초 동안 다시 묻지 않음."""
+    v = _icy.get(sid, (0, None))[1]
+    _icy[sid] = (time.time(), v)
     try:
         req = urllib.request.Request(st["url"], headers={"Icy-MetaData": "1", "User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=8) as r:
@@ -100,7 +125,6 @@ def icy_now(sid):
     except Exception:
         pass
     _icy[sid] = (time.time(), v)
-    return v
 KBS_API = "https://cfpwwwapi.kbs.co.kr/api/v1/landing/live/channel_code/%s"   # 24 = 1FM(클래식), 21 = 1라디오
 MBC_API = "https://sminiplay.imbc.com/aacplay.ashx?agent=webapp&channel=%s"     # sfm = 표준FM
 RADIO_MAX = 3
@@ -135,20 +159,26 @@ def parse_prog(d, now_hhmm):
             "start": hhmm(s.get("service_start_time")), "end": hhmm(s.get("service_end_time")), "next": nxt}
 
 
+def prog_fresh(p, now, hm):
+    """(순수) 캐시한 프로그램을 그대로 써도 되나. 실패·빈 값(v None)도 1분은 다시 묻지 않음(예전엔 매번 10초씩 기다림)."""
+    v = p["v"]
+    if v is None:
+        return now - p["ts"] < 60
+    if now - p["ts"] >= 300:
+        return False
+    return not v.get("end") or hm < v["end"] or v["end"] < v.get("start", "")
+
+
 def kbs_prog(code=24):
-    """지금 KBS 채널(code) 프로그램(5분 캐시, 실패하면 이전 값)."""
+    """지금 KBS 채널(code) 프로그램(5분 캐시, 실패하면 이전 값, 바깥 요청은 따로 돌림)."""
     _prog = _progs.setdefault(code, {"ts": 0, "v": None})
-    now = time.time()
-    if now - _prog["ts"] < 300 and _prog["v"] is not None:
-        v = _prog["v"]
-        if not v.get("end") or time.strftime("%H:%M") < v["end"] or v["end"] < v.get("start", ""):
-            return v
-    try:
-        with urllib.request.urlopen(KBS_NOW % code, timeout=10) as r:
-            v = parse_prog(json.load(r), time.strftime("%H%M"))
-        _prog.update(ts=now, v=v)
-    except Exception:
-        _prog["ts"] = now
+    if not prog_fresh(_prog, time.time(), time.strftime("%H:%M")):
+        def fetch():
+            _prog["ts"] = time.time()
+            with urllib.request.urlopen(KBS_NOW % code, timeout=10) as r:
+                _prog["v"] = parse_prog(json.load(r), time.strftime("%H%M"))
+            _prog["ts"] = time.time()
+        bg_refresh("kbs:%s" % code, fetch)
     return _prog["v"]
 _radio_n = [0]; _radio_lock = threading.Lock()
 
@@ -248,11 +278,29 @@ def radio_step(d):
         except OSError:
             sid = ""
         sid = sid if sid in rs.STATIONS else rs.DEFAULT
-    with open(RADIO_FLAG, "w", encoding="utf-8") as f:
-        f.write("%s\n%s\n" % (sid, time.strftime("%Y-%m-%d %H:%M:%S")))
-    with open(RADIO_LAST, "w", encoding="utf-8") as f:
-        f.write(sid + "\n")
+    write_atomic(RADIO_FLAG, "%s\n%s\n" % (sid, time.strftime("%Y-%m-%d %H:%M:%S")))
+    write_atomic(RADIO_LAST, sid + "\n")
     return sid
+
+
+def write_atomic(path, text):
+    """임시 파일에 쓰고 바꿔치기 — 중계 쪽이 쓰는 도중의 빈 파일을 '기본 방송'으로 잘못 읽지 않게(11-29)."""
+    tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def same_origin(headers):
+    """(순수) 바꾸는 요청이 대시보드 페이지에서 온 것인가(CSRF 막기, 11-29).
+    전용 헤더 X-TV-Dash: 1 필수 — 다른 사이트의 페이지는 이 헤더를 붙이면 사전 확인(OPTIONS)이 필요한데 여기선 받지 않음.
+    Origin이 붙어 오면 Host와 같아야 함."""
+    if headers.get("X-TV-Dash") != "1":
+        return False
+    o = headers.get("Origin")
+    if o and o not in ("null",) and o.split("://", 1)[-1] != (headers.get("Host") or ""):
+        return False
+    return True
 
 
 def radio_info():
@@ -326,6 +374,8 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, json.dumps({"items": rm.describe(menu_ctx())}, ensure_ascii=False),
                               "application/json; charset=utf-8")
         if path == "/api/radio/step":  # 리모컨 CH▲(-1)/CH▼(+1): 라디오 방송만 앞뒤로(꺼져 있으면 마지막 방송 켜기)
+            if not same_origin(self.headers):
+                return self._send(403, "forbidden", "text/plain; charset=utf-8")
             q = self.path.split("?", 1)[1] if "?" in self.path else ""
             d = -1 if "d=-1" in q else 1
             sid = radio_step(d)
@@ -402,13 +452,16 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "audio/aac" if fmt == "adts" else "audio/mpeg")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            chk = time.time()
+            chk = got = time.time()
             self.wfile.write(first)
-            while True:
-                b = p.stdout.read(4096)
-                if not b:
+            while True:                              # select로 기다려 ffmpeg가 멈춰도 2초마다 방송 바뀜을 보고,
+                if select.select([p.stdout], [], [], 2)[0]:   # 20초 넘게 소리가 없으면 끊음(동시 재생 자리 붙잡지 않게)
+                    b = p.stdout.read1(4096)
+                    if not b:
+                        break
+                    self.wfile.write(b); got = time.time()
+                elif time.time() - got > 20:
                     break
-                self.wfile.write(b)
                 if time.time() - chk > 2:
                     chk = time.time()
                     if radio_station() != sid:      # 꺼졌거나 다른 방송으로 바뀜 → 끊음(페이지가 새로 연결)
@@ -428,6 +481,8 @@ class H(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path != "/api/menu/apply":
             return self._send(404, "not found", "text/plain; charset=utf-8")
+        if not same_origin(self.headers):
+            return self._send(403, "forbidden", "text/plain; charset=utf-8")
         from urllib.parse import parse_qs
         q = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
         ok, msg = menu_apply((q.get("id") or [""])[0], (q.get("v") or [""])[0], self.client_address[0])

@@ -152,6 +152,8 @@ def tv_args(cmd):
         sub = rest.split(" ", 1)[1].strip() if " " in rest else ""
         first = sub.split(" ", 1)[0] if sub else ""
         return ["--radio", "off" if first in TV_OFF else (sub or "on")]
+    if rest in ("목록", "list", "기기"):                  # 찾은 캐스트 기기 목록(예전엔 대시보드를 띄워 버림)
+        return ["--list"]
     return ["--stop"] if rest in TV_OFF else []
 
 
@@ -190,14 +192,30 @@ def tv_auto(cmd):
     return "TV 자동 대시보드: %s ('TV 자동 켜|끔')" % ("꺼짐" if os.path.exists(AUTO_OFF) else "켜짐")
 
 
+def radio_status_text():
+    """'라디오' 답장: 지금 방송(파일만 읽음, TV는 건드리지 않음)."""
+    try:
+        sys.path.insert(0, os.path.join(REPO, "dashboard"))
+        import radio_stations as rs
+        try:
+            sid = rs.parse_flag(open(os.path.join(REPO, "tv_radio_on"), encoding="utf-8").read())
+        except OSError:
+            sid = None
+        now = ("지금 %s" % rs.STATIONS[sid]["name"]) if sid else "지금 꺼짐"
+    except Exception:
+        now = "상태 모름"
+    return "📻 라디오 — %s. 버튼을 누르면 그 방송으로(대시보드가 없으면 띄움). 'TV 라디오' = 마지막 방송 켜기" % now
+
+
 def tv_cast(cmd, run=None):
     """TV 대시보드 캐스트/닫기. tv_cast.py 출력 마지막 줄을 답장으로."""
     import subprocess
     run = run or subprocess.run
     try:
-        r = run([CAST_PY, TV_CAST] + tv_args(cmd), capture_output=True, text=True, timeout=80, cwd=REPO)
+        # 대시보드는 검색 12 + 대기 10 + 닫기 3 + 열림 확인 최대 3×20초 ≈ 85초 → 넉넉히 120초(11-29)
+        r = run([CAST_PY, TV_CAST] + tv_args(cmd), capture_output=True, text=True, timeout=120, cwd=REPO)
         lines = (r.stdout or "").strip().splitlines() or [""]
-        out = "\n".join(lines) if tv_args(cmd)[:1] == ["--radio"] else lines[-1]   # 라디오 목록은 전부
+        out = "\n".join(lines) if tv_args(cmd)[:1] in (["--radio"], ["--list"]) else lines[-1]   # 라디오·기기 목록은 전부
         if r.returncode == 0: return "✅ " + (out or "완료") + ("" if tv_args(cmd) else "\n화면: http://10.42.0.1:8080")
         return "⚠ TV " + (out or ("실패(코드 %s)" % r.returncode))
     except Exception as e:
@@ -211,6 +229,9 @@ def execute(cmd):
     if verb == "경보": return alarms_text()
     if verb == "⌨":                                 # 라디오 버튼판 닫기
         return with_markup("버튼을 닫았습니다. 다시 열려면 '라디오'", {"remove_keyboard": True})
+    if cmd.strip() == "라디오":                      # 그냥 '라디오'(= /radio)는 버튼판만 — 켜지 않음(11-29). 켜기는 'TV 라디오'·번호
+        kb = radio_keyboard()
+        return with_markup(radio_status_text(), kb) if kb else radio_status_text()
     if verb in ("라디오", "시계"):                   # '라디오 3 Venice', '시계 베타' → 'TV 라디오 …', 'TV 시계 …'
         cmd = "TV " + cmd; verb = "TV"
     if verb.upper() == "TV" and len(cmd.split()) > 1 and cmd.split()[1] == "자동":

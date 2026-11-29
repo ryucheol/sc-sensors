@@ -363,6 +363,7 @@ document.addEventListener("keydown", function (e) {
   if (e.repeat) return;
   var x = new XMLHttpRequest();
   x.open("GET", "/api/radio/step?d=" + (up ? -1 : 1) + "&t=" + Date.now()); x.timeout = 5000;
+  x.setRequestHeader("X-TV-Dash", "1");                 // 다른 사이트가 대신 못 보내게(서버가 확인)
   x.onload = function () {
     if (x.status !== 200) return;
     try {
@@ -446,19 +447,19 @@ load(); setInterval(load, 30000);
       try { M.items = JSON.parse(x.responseText).items || []; } catch (e) { return; }
       if (!M.items.length) return;
       M.pick = {};
-      M.items.forEach(function (it) {
-        var c = it.cur;
-        if (c === null || c === undefined) c = it.number ? it.number.min : (it.options[0] || {}).v;
-        M.pick[it.id] = c;
-      });
+      M.items.forEach(function (it) { M.pick[it.id] = it.cur; });   // 모르면 null('?') — ▲▼를 눌러야 값이 생김
       M.i = Math.min(M.i, M.items.length - 1); M.open = true; $m("menu").className = "on"; render(); arm();
     };
     x.send();
   }
   function step(d) {
-    var it = M.items[M.i], v = M.pick[it.id];
+    var it = M.items[M.i], v = M.pick[it.id], unset = (v === null || v === undefined);
     if (it.number) {
-      var n = it.number; v = Math.max(n.min, Math.min(n.max, Math.round((Number(v) + d * n.step) / n.step) * n.step));
+      var n = it.number;
+      if (unset) v = n.start !== undefined ? n.start : n.min;      // 모를 때 첫 ▲▼ = 시작값
+      else v = Math.max(n.min, Math.min(n.max, Math.round((Number(v) + d * n.step) / n.step) * n.step));
+    } else if (unset) {
+      v = it.options[0].v;
     } else {
       var idx = 0; for (var k = 0; k < it.options.length; k++) if (it.options[k].v === v) idx = k;
       v = it.options[(idx + d + it.options.length) % it.options.length].v;
@@ -467,10 +468,12 @@ load(); setInterval(load, 30000);
   }
   function apply() {
     var it = M.items[M.i], v = M.pick[it.id];
+    if (v === null || v === undefined) { show("▲▼로 값을 먼저 고르세요", true); arm(); return; }   // 지금 값을 모르는 항목: 확인 두 번으로 실행되지 않게
     if (v === it.cur) { close(); return; }
     if (M.busy) return; M.busy = true;
     var x = new XMLHttpRequest();
-    x.open("POST", "/api/menu/apply?id=" + encodeURIComponent(it.id) + "&v=" + encodeURIComponent(v)); x.timeout = 90000;
+    x.open("POST", "/api/menu/apply?id=" + encodeURIComponent(it.id) + "&v=" + encodeURIComponent(v)); x.timeout = 150000;
+    x.setRequestHeader("X-TV-Dash", "1");
     show(it.label + " → " + label(it, v) + " 적용 중…");
     x.onload = function () { M.busy = false; try { var r = JSON.parse(x.responseText); show((r.ok ? "✅ " : "⚠ ") + r.msg, !r.ok); load(); } catch (e) {} };
     x.onerror = x.ontimeout = function () { M.busy = false; show("⚠ Pi 응답 없음", true); };

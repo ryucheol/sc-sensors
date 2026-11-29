@@ -54,7 +54,7 @@ class Evaluate(unittest.TestCase):
         d = cw.evaluate(noon, CFG, {}, st, lt, fc(-2))
         self.assertIn("warm", on(d)); self.assertIn("햇볕", d["warm"][1])
         d = ev(st=status(mode="comfort", relay=True, watt=1800), lt=latest(floor=28.1))   # 히터 켜짐 → 과열
-        self.assertIn("overheat", on(d)); self.assertNotIn("warm", d)
+        self.assertIn("overheat", on(d)); self.assertNotIn("warm", on(d))
 
     def test_overheat_any_mode(self):
         d = ev(st=status(mode="frost", relay=True, watt=1102), lt=latest(floor=29.0))

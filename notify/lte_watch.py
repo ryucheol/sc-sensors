@@ -6,8 +6,10 @@
     NetworkManager가 다른 길로 넘기지 않는다(IPv4는 죽은 LTE로 감). 동글 재시작이면 대개 40초 안에 다시 붙는다.
 판단(5분마다, cron): eth1로 generate_204 두 곳 중 하나라도 204면 정상.
   연속 FAIL_N회(기본 3 = 15분) 실패 → HiLink API로 동글 재시작. 재시작 사이 최소 REBOOT_GAP_S(30분),
-  하루 MAX_PER_DAY(8)회까지. 넘으면 '수동 확인' 알림 한 번만.
-  eth1이 아예 없으면(동글 빠짐·USB 죽음) 재시작할 수 없으니 알림만.
+  하루 MAX_PER_DAY(8)회까지(USB 리셋 포함). 넘으면 '수동 확인' 알림 한 번만.
+  단계 올리기(11-29): 같은 장애에서 재시작 뒤에도 안 되면 다음부턴 USB 전원 리셋(uhubctl, 동글을 완전히 껐다 켬).
+    관리 기능이 멈춰 재시작 명령을 못 받으면 그 자리에서 USB 전원 리셋. eth1이 2번(10분) 연속 없어도 USB 전원 리셋.
+    "usb_reset": false 면 예전처럼 재시작만. 요금·유심·통신사 문제는 어떤 리셋으로도 안 됨 → 하루 횟수 제한.
 알림은 telegram_notify.send(대기열) — 끊긴 동안 쓴 알림은 연결이 돌아오면 나간다.
 실행: python3 notify/lte_watch.py [--dry-run]     테스트: cd notify && python3 -m unittest test_lte_watch
 설정: heater_config.json "lte_watch" {"enabled":true,"fail_n":3,"reboot_gap_s":1800,"max_per_day":8,"iface":"eth1"}
@@ -22,7 +24,7 @@ STATE = os.path.join(BASE, "lte_watch_state.json")
 LOG = os.path.join(BASE, "lte_watch.log")
 HOST = "192.168.8.1"
 URLS = ("http://connectivitycheck.gstatic.com/generate_204", "http://cp.cloudflare.com/generate_204")
-DEFAULTS = {"enabled": True, "fail_n": 3, "reboot_gap_s": 1800, "max_per_day": 8, "iface": "eth1"}
+DEFAULTS = {"enabled": True, "fail_n": 3, "reboot_gap_s": 1800, "max_per_day": 8, "iface": "eth1", "usb_reset": True}
 
 
 def log(msg):
@@ -59,15 +61,30 @@ def decide(st, probe, now, c):
         if st.get("down_since"):
             acts.append(("msg", "✅ LTE 복구: %s 끊김 뒤 다시 연결 (오늘 동글 재시작 %d회)"
                          % (_hm(now - st["down_since"]), len(st["reboots"]))))
-        st.update(fails=0, down_since=None, gave_up=False, noiface_sent=False)
+        st.update(fails=0, down_since=None, gave_up=False, noiface_sent=False, tries=0)
         return acts, st
+    usb = c.get("usb_reset", True)
     if probe == "noiface":
-        st.setdefault("down_since", None)
         if not st.get("down_since"):
             st["down_since"] = now
+        st["fails"] = st.get("fails", 0) + 1
         if not st.get("noiface_sent"):
-            acts.append(("msg", "🔌 LTE 동글이 안 보임(%s 없음): 동글 USB 연결·전원 확인 필요. 재시작으로 고칠 수 없음" % c["iface"]))
+            acts.append(("msg", "🔌 LTE 동글이 안 보임(%s 없음)%s" % (
+                c["iface"], " — 10분 뒤에도 그러면 USB 전원 리셋" if usb else ": 동글 USB 연결·전원 확인 필요")))
             st["noiface_sent"] = True
+        if not usb or st["fails"] < 2 or now - st.get("last_reboot", 0) < c["reboot_gap_s"]:
+            return acts, st
+        if len(st["reboots"]) >= c["max_per_day"]:
+            if not st.get("gave_up"):
+                acts.append(("msg", "🛑 LTE 동글이 %s째 안 보임: 오늘 리셋 %d회로도 안 돌아옴. 동글을 현장에서 확인 필요"
+                             % (_hm(now - st["down_since"]), len(st["reboots"]))))
+                st["gave_up"] = True
+            return acts, st
+        acts.append(("usbcycle",))
+        if not st.get("tries"):
+            acts.append(("msg", "🔌 동글이 %s째 안 보임 → USB 전원 리셋(10초 끄고 켬)" % _hm(now - st["down_since"])))
+        st["reboots"].append(now)
+        st.update(fails=0, last_reboot=now, tries=st.get("tries", 0) + 1)
         return acts, st
     st["fails"] = st.get("fails", 0) + 1
     if not st.get("down_since"):
@@ -82,11 +99,17 @@ def decide(st, probe, now, c):
                          % (_hm(now - st["down_since"]), len(st["reboots"]))))
             st["gave_up"] = True
         return acts, st
-    acts.append(("reboot",))
-    if not st["reboots"] or (st["reboots"] and st["reboots"][-1] < st["down_since"]):
-        acts.append(("msg", "📶 LTE가 %s째 안 됨 → 동글 재시작 (자가 복구 시도)" % _hm(now - st["down_since"])))
+    tries = st.get("tries", 0)
+    if tries == 0 or not usb:                          # 이번 장애 첫 시도 = 동글 재시작(HiLink)
+        acts.append(("reboot",))
+        if tries == 0:
+            acts.append(("msg", "📶 LTE가 %s째 안 됨 → 동글 재시작 (자가 복구 시도)" % _hm(now - st["down_since"])))
+    else:                                              # 재시작으로 안 붙었으면 USB 전원 리셋(동글 완전히 껐다 켬)
+        acts.append(("usbcycle",))
+        if tries == 1:
+            acts.append(("msg", "🔌 동글 재시작으로도 안 붙음(%s째) → USB 전원 리셋(10초 끄고 켬)" % _hm(now - st["down_since"])))
     st["reboots"].append(now)
-    st.update(fails=0, last_reboot=now)
+    st.update(fails=0, last_reboot=now, tries=tries + 1)
     return acts, st
 
 
@@ -137,6 +160,19 @@ def dongle_reboot():
         "/api/device/control", '<?xml version="1.0" encoding="UTF-8"?><request><Control>1</Control></request>'))
 
 
+def usb_cycle(off_s=8):
+    """동글 USB 전원 리셋(uhubctl). Pi 4는 USB 포트 전원이 한 묶음이고, USB2 허브(1-1)만 끄면 데이터만 끊기고
+    전원은 남는다(11-29 실측: 저장장치 모드 없이 바로 돌아옴) → USB3 허브(2)까지 꺼야 진짜로 껐다 켬
+    (실측 16초 만에 인터넷). USB에 꽂힌 다른 기기도 같이 꺼진다(지금은 동글뿐). sudoers: /usr/sbin/uhubctl"""
+    def hub(loc, act):
+        return subprocess.run(["sudo", "-n", "/usr/sbin/uhubctl", "-l", loc, "-a", act],
+                              capture_output=True, text=True, timeout=30).returncode == 0
+    ok = hub("1-1", "off") and hub("2", "off")
+    time.sleep(off_s)
+    ok = hub("2", "on") and hub("1-1", "on") and ok
+    return ok
+
+
 def main(argv):
     dry = "--dry-run" in argv
     c = cfg()
@@ -158,8 +194,14 @@ def main(argv):
         if a[0] == "reboot":
             try:
                 log("동글 재시작: %s" % ("OK" if dongle_reboot() else "응답 이상"))
-            except Exception as e:
+            except Exception as e:                   # 관리 기능(192.168.8.1)이 멈춰 명령을 못 받음 → 바로 USB 전원 리셋
                 log("동글 재시작 실패: %s" % e)
+                if c.get("usb_reset", True):
+                    try: log("→ 대신 USB 전원 리셋: %s" % ("OK" if usb_cycle() else "uhubctl 실패"))
+                    except Exception as e2: log("USB 전원 리셋 실패: %s" % e2)
+        elif a[0] == "usbcycle":
+            try: log("USB 전원 리셋: %s" % ("OK" if usb_cycle() else "uhubctl 실패"))
+            except Exception as e: log("USB 전원 리셋 실패: %s" % e)
         else:
             try:
                 import telegram_notify as tg

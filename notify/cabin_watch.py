@@ -142,7 +142,7 @@ def forecast_min(fc, now, hours):
     return best[0], time.strftime("%m/%d %H시", time.localtime(best[1] / 1000))
 
 
-def evaluate(now, cfg, state, status, latest, fc, fc_mtime=None, prev=None):
+def evaluate(now, cfg, state, status, latest, fc, fc_mtime=None, prev=None, aux=None):
     """순수 판단 → {경보키: (켜짐?, 켜짐 문구, 복귀 문구)}. 판단할 자료가 없으면 그 키는 빠진다(상태 유지)."""
     cfg = cfg or {}; N = ncfg(cfg); state = state or {}
     out = {}
@@ -175,19 +175,23 @@ def evaluate(now, cfg, state, status, latest, fc, fc_mtime=None, prev=None):
     # ── 과열(모든 모드) ── 히터가 켜져 있거나 상태를 모르면 🔥 과열(이상), 꺼져 있으면 '더움'(햇볕 등, 11-29)
     hot = [(n, t, N["overheat_c"][n]) for n, t in temps.items() if n in N["overheat_c"] and t >= N["overheat_c"][n]]
     if temps:
-        heater_off = bool(status) and not status.get("relay") and (status.get("watt") or 0) < 50
+        # 보조 히터(470W)가 돌고 있으면 '햇볕'이 아님(11-29). 과열이 이미 켜진 채 히터가 꺼지면 같은 일로 보고
+        # 식을 때까지 과열을 유지(아직 더운데 '✅ 과열 해소'가 먼저 오던 문제).
+        aux_on = bool((aux or {}).get("on"))
+        heater_off = bool(status) and not status.get("relay") and (status.get("watt") or 0) < 50 and not aux_on
+        prev_over = bool(((prev or {}).get("overheat") or {}).get("on"))
         which = ", ".join("%s %s°C(기준 %s)" % (n, _f1(t), _f1(th)) for n, t, th in hot)
         now_txt = ", ".join("%s %s°C" % (n, _f1(t)) for n, t in sorted(temps.items()))
-        out["overheat"] = (bool(hot) and not heater_off,
-                           "🔥 과열: " + which + " · 모드 %s · 히터 %s" % (mode_kr, _heater_txt(status)),
+        out["overheat"] = (bool(hot) and (not heater_off or prev_over),
+                           "🔥 과열: " + which + " · 모드 %s · 히터 %s" % (mode_kr, _heater_txt(status))
+                           + (" · 보조 히터 켜짐" if aux_on else ""),
                            "✅ 과열 해소: " + now_txt)
-        if heater_off:
-            day = 7 <= time.localtime(now).tm_hour < 17
-            out["warm"] = (bool(hot),
-                           ("☀️ 햇볕으로 더움: " if day else "🌡 더움(히터 꺼짐): ") + which + " · 히터 꺼짐 — "
-                           + ("창이나 문을 5~10분 열면 금방 내려갑니다(그대로 두면 열이 쌓여 저녁 난방이 늦게 시작)"
-                              if day else "조리·사람 등 다른 열 · 창을 잠깐 열어 식히기"),
-                           "✅ 더위 풀림: " + now_txt)
+        day = 7 <= time.localtime(now).tm_hour < 17
+        out["warm"] = (bool(hot) and heater_off and not prev_over,
+                       ("☀️ 햇볕으로 더움: " if day else "🌡 더움(히터 꺼짐): ") + which + " · 히터 꺼짐 — "
+                       + ("창이나 문을 5~10분 열면 금방 내려갑니다(그대로 두면 열이 쌓여 저녁 난방이 늦게 시작)"
+                          if day else "조리·사람 등 다른 열 · 창을 잠깐 열어 식히기"),
+                       ("✅ 더위 풀림: " + now_txt) if heater_off else "")   # 히터가 켜져 과열로 넘어갈 땐 조용히 끔
 
     if alive:
         t_ctl = status.get("t_ctl"); watt = status.get("watt") or 0
@@ -327,7 +331,8 @@ def run_once(dry=False, now=None):
     N = ncfg(cfg)
     if not N.get("enabled", True): return []
     ws = load(P["watch"], {}) or {}
-    dec = evaluate(now, cfg, state, status, latest, fc, fc_mtime, prev=ws)
+    dec = evaluate(now, cfg, state, status, latest, fc, fc_mtime, prev=ws,
+                   aux=load(os.path.join(BASE, "aux_status.json"), {}))
     if dry:
         for k in ALARMS:
             if k in dec: print("%-16s %s  %s" % (k, "켜짐" if dec[k][0] else "-", dec[k][1] if dec[k][0] else ""))

@@ -53,14 +53,14 @@ ICON = {"클래식": "🎻", "뉴스": "📻", "경제": "📈"}
 
 ALIASES = {
     "kbs": "kbs", "케이비에스": "kbs", "클래식fm": "kbs", "1fm": "kbs", "kbs클래식": "kbs",
-    "wqxr": "wqxr", "뉴욕": "wqxr", "미국": "wqxr",
+    "wqxr": "wqxr", "뉴욕": "wqxr", "뉴욕클래식": "wqxr",
     "venice": "venice", "베니스": "venice", "베네치아": "venice", "이탈리아": "venice",
     "classique": "classique", "프랑스": "classique", "클라시크": "classique",
     "kbs1": "kbs1", "kbs1라디오": "kbs1", "1라디오": "kbs1", "케이비에스1": "kbs1",
     "mbc": "mbc", "엠비씨": "mbc", "mbc표준": "mbc", "표준fm": "mbc",
     "ytn": "ytn", "와이티엔": "ytn",
     "cbs": "cbs", "씨비에스": "cbs", "cbs표준": "cbs",
-    "wnyc": "wnyc", "npr": "wnyc", "미국뉴스": "wnyc", "엔피알": "wnyc",
+    "wnyc": "wnyc", "npr": "wnyc", "미국뉴스": "wnyc", "엔피알": "wnyc", "미국": "wnyc",
     "bloomberg": "bloomberg", "블룸버그": "bloomberg", "증권": "bloomberg", "시황": "bloomberg",
     "cnbc": "cnbc", "씨엔비씨": "cnbc", "경제": "cnbc",
 }

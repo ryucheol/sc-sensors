@@ -18,6 +18,7 @@ LOG = os.path.join(BASE, "tv_autostart.log")
 CAST = [os.path.expanduser("~/cast-venv/bin/python"), os.path.join(HERE, "tv_cast.py")]
 HOME_PKG = "com.google.android.apps.tv.launcherx"
 EVERY = 15
+FAIL_AS_OFF = 4          # ADB가 4번(약 1분) 연속 안 되면 TV 꺼짐으로 봄
 
 
 def log(msg):
@@ -60,25 +61,36 @@ def turned_on(prev, cur):
     return prev in ("Asleep", "Dozing") and cur == "Awake"
 
 
+def next_prev(prev, wake, fails, limit=FAIL_AS_OFF):
+    """(순수) 이번 결과로 '이전 상태'와 연속 실패 수 갱신. ADB가 limit번 연속 안 되면 꺼짐(Asleep)으로 본다
+    — TV가 오래 꺼져 네트워크까지 내려가면 응답이 없는데, 마지막 Awake가 남아 다시 켜도 감지 못 하던 문제(11-29)."""
+    if wake:
+        return wake, 0
+    fails += 1
+    return ("Asleep" if fails >= limit else prev), fails
+
+
 def main():
-    prev = None
+    prev = None; fails = 0
     log("시작")
     while True:
         wake, pkg = adb_state()
         if wake and turned_on(prev, wake) and not os.path.exists(OFF):
-            log("TV 켜짐 감지(맨 앞 %s)" % pkg)
+            log("TV 켜짐 감지(%s → Awake, 맨 앞 %s)" % (prev, pkg))
             for _ in range(8):                       # 켜진 직후 홈/마지막 앱이 뜰 때까지 최대 40초
                 if pkg == HOME_PKG:
-                    r = subprocess.run(CAST, capture_output=True, text=True, timeout=120, cwd=BASE)
-                    log("홈 화면 → 대시보드 캐스트: %s" % ((r.stdout or "").strip().splitlines() or ["?"])[-1])
+                    try:
+                        r = subprocess.run(CAST, capture_output=True, text=True, timeout=150, cwd=BASE)
+                        log("홈 화면 → 대시보드 캐스트: %s" % ((r.stdout or "").strip().splitlines() or ["?"])[-1])
+                    except Exception as e:
+                        log("캐스트 실패: %s" % e)
                     break
                 if pkg and pkg not in (HOME_PKG, "com.google.android.tvlauncher", "com.android.systemui"):
                     log("다른 앱(%s)이 떠서 그대로 둠" % pkg)
                     break
                 time.sleep(5)
                 wake, pkg = adb_state()
-        if wake:
-            prev = wake
+        prev, fails = next_prev(prev, wake, fails)
         time.sleep(EVERY)
 
 

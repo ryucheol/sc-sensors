@@ -30,7 +30,7 @@ def find_tv(timeout=12):
         ci = c.cast_info
         if NAME in " ".join([ci.friendly_name or "", ci.model_name or "", ci.manufacturer or ""]).lower():
             return c, cc, br
-    return (video[0] if video else None), cc, br
+    return None, cc, br          # 이름이 맞는 TV만(다른 영상 기기로 잘못 캐스트하지 않게, 11-29)
 
 
 RADIO = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tv_radio_on")
@@ -38,6 +38,14 @@ RADIO = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import radio_stations as rs  # noqa: E402
+
+
+def write_atomic(path, text):
+    """임시 파일에 쓰고 바꿔치기 — 쓰는 도중 다른 프로세스가 빈 파일을 읽지 않게(11-29)."""
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
 
 
 def radio_now():
@@ -62,11 +70,11 @@ def radio(on, sid=None):
     try:
         if on:
             sid = sid or radio_now() or radio_last() or rs.DEFAULT
-            open(RADIO, "w", encoding="utf-8").write("%s\n%s\n" % (sid, time.strftime("%Y-%m-%d %H:%M:%S")))
-            open(LAST, "w", encoding="utf-8").write(sid + "\n")
+            write_atomic(RADIO, "%s\n%s\n" % (sid, time.strftime("%Y-%m-%d %H:%M:%S")))
+            write_atomic(LAST, sid + "\n")
         elif os.path.exists(RADIO):
             cur = radio_now()
-            if cur: open(LAST, "w", encoding="utf-8").write(cur + "\n")
+            if cur: write_atomic(LAST, cur + "\n")
             os.remove(RADIO)
     except OSError:
         pass
@@ -81,8 +89,9 @@ def main():
             print("라디오 방송 (지금: %s)\n%s" % (rs.STATIONS[cur]["name"] if cur else "꺼짐", rs.list_text(cur))); return 0
         if arg in ("off", "끔", "꺼", "끄기", "0", "중지"):
             radio(False); print("라디오 끔 (30초 안에 멈춤)"); return 0
-        if arg in ("다음", "next", "이전", "prev"):
-            arg = rs.step(radio_now() or rs.DEFAULT, 1 if arg in ("다음", "next") else -1)
+        if arg in ("다음", "next", "이전", "prev"):    # 꺼져 있으면 리모컨 CH처럼 마지막 방송을 켬
+            cur = radio_now()
+            arg = rs.step(cur, 1 if arg in ("다음", "next") else -1) if cur else (radio_last() or rs.DEFAULT)
         sid = None if arg in ("on", "켜", "켬") else rs.resolve(arg)
         if arg not in ("on", "켜", "켬") and not sid:
             print("모르는 방송: %s — 'TV 라디오 목록'으로 확인" % arg); return 2
@@ -106,15 +115,31 @@ def main():
 WANT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tv_dash_wanted")
 
 
-def want(on):
-    """대시보드 지키기 표시(tv_keep.py가 화면보호기면 다시 캐스트). 캐스트하면 켜고 닫으면 끔."""
+def want(on, page=""):
+    """대시보드 지키기 표시(tv_keep.py가 화면보호기면 다시 캐스트). 캐스트하면 켜고 닫으면 끔.
+    둘째 줄 = 띄운 화면 인자(시계면 '--clock beta --chime 30', 대시보드면 빈칸) → adb 없을 때 같은 화면으로 되살림."""
     try:
         if on:
-            open(WANT, "w").write(time.strftime("%Y-%m-%d %H:%M:%S\n"))
+            write_atomic(WANT, time.strftime("%Y-%m-%d %H:%M:%S\n") + page + "\n")
         elif os.path.exists(WANT):
             os.remove(WANT)
     except OSError:
         pass
+
+
+def wanted_page():
+    """tv_dash_wanted 둘째 줄(띄운 화면 인자) 또는 ''."""
+    try:
+        lines = open(WANT, encoding="utf-8").read().splitlines()
+        return lines[1].strip() if len(lines) > 1 else ""
+    except OSError:
+        return ""
+
+
+def page_argv(page):
+    """(순수) wanted_page() 글자 → run()에 줄 인자. 시계 인자만 받아들임."""
+    toks = (page or "").split()
+    return toks if toks[:1] == ["--clock"] else []
 
 
 def run(tv, allc, argv=None):
@@ -133,21 +158,24 @@ def run(tv, allc, argv=None):
     # DashCast가 이미 떠 있으면 새 URL을 무시하는 일이 있어(11-28) 먼저 닫고 새로 띄운다
     if tv.status and tv.status.app_id == "84912283":
         tv.quit_app(); time.sleep(3)
-    want(True)                                   # 시계도 화면보호기 막기(tv_keep)는 같이
     d = DashCastController(); tv.register_handler(d)
     if "--clock" in argv:                        # 바깥 페이지: 비콘이 없으니 4초 뒤 한 번 더 보내 'Waiting for address' 방지
         i = argv.index("--clock")
         key = "clock_beta" if len(argv) > i + 1 and argv[i + 1] in ("beta", "베타") else "clock"
         name, url = PAGES[key]
+        page = "--clock" + (" beta" if key == "clock_beta" else "")
         if "--chime" in argv:                    # 시계 v1.14.45: ?chime=10|30|60|off 를 읽어 저장
             v = argv[argv.index("--chime") + 1] if len(argv) > argv.index("--chime") + 1 else ""
             if v in ("10", "30", "60", "off"):
                 url += "?chime=" + v
                 name += " · 시보 " + ("끔" if v == "off" else v + "분")
+                page += " --chime " + v
+        want(True, page)                         # 시계도 화면보호기 막기(tv_keep)는 같이
         d.load_url(url, force=True, reload_seconds=0); time.sleep(4)
         d.load_url(url, force=True, reload_seconds=0); time.sleep(3)
         print("캐스트: %s %s → %s" % (name, url, tv.cast_info.friendly_name))
         return 0
+    want(True)
     # 다시 띄운 직후 보낸 주소를 놓치면 TV에 "Waiting for address"만 남는다(11-28) →
     # 페이지가 열리면 보내는 비콘(/api/beacon, 로드 1.5초 뒤)이 안 오면 주소를 한 번 더 보낸다
     for k in range(3):

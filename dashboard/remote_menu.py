@@ -8,7 +8,8 @@
   id      고유 이름(영문)
   label   화면 이름
   options ctx → [(값, 화면 글자), ...]     (고르는 목록. 숫자형이면 number 사용)
-  number  {"min", "max", "step", "fmt"}    (options 대신 숫자를 ▲▼로)
+  number  {"min", "max", "step", "fmt", "start"}  (options 대신 숫자를 ▲▼로, start = 지금 값 모를 때 첫 값)
+  지금 값을 모르는(None) 항목은 ▲▼로 값을 고르기 전엔 확인을 눌러도 실행 안 함(확인 두 번 실수 방지, 11-29).
   current ctx → 지금 값(모르면 None — 화면에 '?' 표시, 처음 고르는 값은 목록 첫째)
   cmd     (값, ctx) → 실행할 명령 글자(텔레그램 명령과 같음). None이면 실행 거부.
 ctx = tv_dash.py가 모아 주는 상태 {"heater_state", "fan_cmd", "aux_cmd", "radio", "now"}.
@@ -45,7 +46,7 @@ KR = {"auto": "자동", "on": "켜", "off": "꺼"}
 
 ITEMS = [
     {"id": "temp", "label": "목표 온도",
-     "number": {"min": 15.0, "max": 27.0, "step": 0.5, "fmt": "%.1f°C"},
+     "number": {"min": 15.0, "max": 27.0, "step": 0.5, "fmt": "%.1f°C", "start": 21.0},   # start = 지금 값 모를 때 첫 ▲▼
      "current": _temp_cur, "cmd": _temp_cmd},
     {"id": "mode", "label": "난방 모드",
      "options": lambda ctx: [("comfort", "난방 (1층 기준)"), ("sleep", "취침 (다락 기준)")],
@@ -96,8 +97,8 @@ def command(item_id, value, ctx):
     if "number" in it:
         n = it["number"]
         try:
-            v = round(float(value) / n["step"]) * n["step"]
-        except (TypeError, ValueError):
+            v = round(float(value) / n["step"]) * n["step"]     # inf → OverflowError, nan → ValueError
+        except (TypeError, ValueError, OverflowError):
             return None, "숫자가 아님"
         if not (n["min"] <= v <= n["max"]):
             return None, "범위 밖(%g~%g)" % (n["min"], n["max"])
