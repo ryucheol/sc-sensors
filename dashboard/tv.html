@@ -23,6 +23,24 @@
   #upd.stale { color: var(--warn); }
   #radioInfo { font-size: 1.5vw; color: #c9b6ff; white-space: nowrap; overflow: hidden; max-width: 55%; flex: 1; margin: 0 2vw; }
   #radioInfo .mq { display: inline-block; will-change: transform; }
+  /* 리모컨 메뉴 */
+  #menu { position: fixed; left: 50%; bottom: 6vh; transform: translateX(-50%); z-index: 50; display: none;
+          background: rgba(18,22,34,.96); border: 2px solid #4a5a8a; border-radius: 1.2vw; padding: 1.2vw 2vw; min-width: 46vw;
+          box-shadow: 0 1vw 3vw rgba(0,0,0,.6); font-size: 1.6vw; }
+  #menu.on { display: block; }
+  #menu .tabs { display: flex; gap: .6vw; flex-wrap: wrap; margin-bottom: 1vw; }
+  #menu .tab { padding: .3vw .9vw; border-radius: .6vw; color: var(--dim); font-size: 1.2vw; }
+  #menu .tab.sel { background: #33406a; color: #fff; }
+  #menu .val { text-align: center; font-size: 2.6vw; font-weight: 700; padding: .6vw 0; }
+  #menu .cur { text-align: center; color: var(--dim); font-size: 1.1vw; }
+  #menu .hint { text-align: center; color: var(--dim); font-size: 1vw; margin-top: .8vw; }
+  #menuMsg { position: fixed; left: 50%; bottom: 6vh; transform: translateX(-50%); z-index: 51; display: none;
+             background: rgba(18,22,34,.96); border: 2px solid #4a8a5a; border-radius: 1vw; padding: 1vw 2vw; font-size: 1.6vw; max-width: 70vw; }
+  #menuMsg.bad { border-color: #8a4a4a; }
+  #chToast { position: fixed; left: 50%; top: 14vh; transform: translateX(-50%); z-index: 52; display: none; text-align: center;
+             background: rgba(18,22,34,.96); border: 2px solid #6a5aa8; border-radius: 1.2vw; padding: 1.2vw 2.6vw;
+             font-size: 2.6vw; font-weight: 700; color: #e6dcff; white-space: nowrap; }
+  #chToast .sub { display: block; font-size: 1.1vw; font-weight: 400; color: var(--dim); margin-top: .4vw; }
   #radioInfo .nx { color: var(--dim); font-size: 1.1vw; margin-left: 1vw; }
 
   /* 온도 */
@@ -337,6 +355,33 @@ function drawChart(rows, now) {
   });
 }
 
+// 리모컨 CH▲ / CH▼ (키보드 PgUp / PgDn): 라디오 방송 앞 / 뒤로(꺼져 있으면 마지막 방송 켜기). 길게 눌러 반복되는 건 무시.
+document.addEventListener("keydown", function (e) {
+  var up = e.key === "ChannelUp" || e.key === "PageUp", down = e.key === "ChannelDown" || e.key === "PageDown";
+  if (!up && !down) return;
+  e.preventDefault();
+  if (e.repeat) return;
+  var x = new XMLHttpRequest();
+  x.open("GET", "/api/radio/step?d=" + (up ? -1 : 1) + "&t=" + Date.now()); x.timeout = 5000;
+  x.onload = function () {
+    if (x.status !== 200) return;
+    try {
+      var r = JSON.parse(x.responseText), name = (r.radio_icon || "📻") + " " + r.radio_num + ". " + r.radio_name;
+      chToast(name + '<span class="sub">CH▲ 앞 · ' + r.radio_num + "/" + r.radio_count + " · CH▼ 뒤 — 소리는 몇 초 뒤</span>");
+      setRadioInfo($("radioInfo"), esc(name));          // 머리줄도 곡 정보를 기다리지 않고 바로
+      radioSync(true, r.radio_st); load();
+    } catch (err) {}
+  };
+  x.send();
+});
+// CH 선국 알림: 화면 가운데 위에 큰 글씨로 2.5초
+function chToast(html) {
+  var b = document.getElementById("chToast");
+  if (!b) { b = document.createElement("div"); b.id = "chToast"; document.body.appendChild(b); }
+  b.innerHTML = html; b.style.display = "block";
+  clearTimeout(chToast.t); chToast.t = setTimeout(function () { b.style.display = "none"; }, 2500);
+}
+
 // 라디오 켜기·끄기·방송 바꾸기를 3초 안에 반영: 방송 id만 주는 가벼운 요청(농막 안, 수백 바이트)
 function radioPoll() {
   var x = new XMLHttpRequest();
@@ -365,6 +410,85 @@ setTimeout(function () { location.reload(); }, 6 * 3600 * 1000);
 window.addEventListener("resize", function () { if (last) { drawChart(last.series || [], last.now); fitPanels(); } });
 tick(); setInterval(tick, 1000);
 load(); setInterval(load, 30000);
+</script>
+<div id="menu"><div class="tabs" id="menuTabs"></div><div class="val" id="menuVal"></div>
+  <div class="cur" id="menuCur"></div><div class="hint">◀ ▶ 항목 · ▲ ▼ 값 · 확인 적용 · 10초 뒤 닫힘 · CH 라디오</div></div>
+<div id="menuMsg"></div>
+<script>
+// TV 리모컨 메뉴: 확인 = 열기/적용, ◀▶ 항목, ▲▼ 값. 항목은 서버(remote_menu.py)가 정한다 → 여기 고칠 필요 없음.
+(function () {
+  var M = { open: false, items: [], i: 0, pick: {}, timer: 0, busy: false };
+  function $m(id) { return document.getElementById(id); }
+  function esc2(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function arm() { clearTimeout(M.timer); M.timer = setTimeout(close, 10000); }
+  function close() { M.open = false; clearTimeout(M.timer); $m("menu").className = ""; }
+  function show(msg, bad) {
+    var b = $m("menuMsg"); b.textContent = msg; b.className = bad ? "bad" : ""; b.style.display = "block";
+    clearTimeout(show.t); show.t = setTimeout(function () { b.style.display = "none"; }, 4000);
+  }
+  function label(it, v) {
+    if (v === null || v === undefined) return "?";
+    if (it.number) return it.number.fmt.replace("%.1f", Number(v).toFixed(1));
+    for (var k = 0; k < it.options.length; k++) if (it.options[k].v === v) return it.options[k].t;
+    return String(v);
+  }
+  function render() {
+    var it = M.items[M.i], h = "";
+    for (var k = 0; k < M.items.length; k++) h += '<span class="tab' + (k === M.i ? " sel" : "") + '">' + esc2(M.items[k].label) + "</span>";
+    $m("menuTabs").innerHTML = h;
+    var v = M.pick[it.id];
+    $m("menuVal").textContent = (v !== it.cur ? "▸ " : "") + label(it, v);
+    $m("menuCur").textContent = "지금: " + label(it, it.cur) + (v !== it.cur ? "  →  확인을 누르면 적용" : "");
+  }
+  function openMenu() {
+    var x = new XMLHttpRequest(); x.open("GET", "/api/menu?t=" + Date.now()); x.timeout = 5000;
+    x.onload = function () {
+      try { M.items = JSON.parse(x.responseText).items || []; } catch (e) { return; }
+      if (!M.items.length) return;
+      M.pick = {};
+      M.items.forEach(function (it) {
+        var c = it.cur;
+        if (c === null || c === undefined) c = it.number ? it.number.min : (it.options[0] || {}).v;
+        M.pick[it.id] = c;
+      });
+      M.i = Math.min(M.i, M.items.length - 1); M.open = true; $m("menu").className = "on"; render(); arm();
+    };
+    x.send();
+  }
+  function step(d) {
+    var it = M.items[M.i], v = M.pick[it.id];
+    if (it.number) {
+      var n = it.number; v = Math.max(n.min, Math.min(n.max, Math.round((Number(v) + d * n.step) / n.step) * n.step));
+    } else {
+      var idx = 0; for (var k = 0; k < it.options.length; k++) if (it.options[k].v === v) idx = k;
+      v = it.options[(idx + d + it.options.length) % it.options.length].v;
+    }
+    M.pick[it.id] = v; render(); arm();
+  }
+  function apply() {
+    var it = M.items[M.i], v = M.pick[it.id];
+    if (v === it.cur) { close(); return; }
+    if (M.busy) return; M.busy = true;
+    var x = new XMLHttpRequest();
+    x.open("POST", "/api/menu/apply?id=" + encodeURIComponent(it.id) + "&v=" + encodeURIComponent(v)); x.timeout = 90000;
+    show(it.label + " → " + label(it, v) + " 적용 중…");
+    x.onload = function () { M.busy = false; try { var r = JSON.parse(x.responseText); show((r.ok ? "✅ " : "⚠ ") + r.msg, !r.ok); load(); } catch (e) {} };
+    x.onerror = x.ontimeout = function () { M.busy = false; show("⚠ Pi 응답 없음", true); };
+    x.send(); close();
+  }
+  document.addEventListener("keydown", function (e) {
+    var k = e.key;
+    if (k === "Enter") {
+      e.preventDefault(); if (e.repeat) return;
+      if (M.open) apply(); else openMenu();
+      return;
+    }
+    if (!M.open) return;
+    if (k === "ArrowLeft" || k === "ArrowRight") { e.preventDefault(); M.i = (M.i + (k === "ArrowRight" ? 1 : -1) + M.items.length) % M.items.length; render(); arm(); }
+    else if (k === "ArrowUp" || k === "ArrowDown") { e.preventDefault(); step(k === "ArrowUp" ? 1 : -1); }
+    else if (k === "Escape" || k === "Backspace") { e.preventDefault(); close(); }
+  });
+})();
 </script>
 </body>
 </html>

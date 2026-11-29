@@ -1,0 +1,86 @@
+# -*- coding: utf-8 -*-
+"""TV를 켜면 난방 대시보드가 바로 뜨게(사용자 11-29). 사용자 서비스 tv-autostart, ~/cast-venv/bin/python.
+
+15초마다 ADB로 TV 전원 상태(dumpsys power mWakefulness)를 본다.
+  꺼짐(Asleep/Dozing) → 켜짐(Awake)으로 바뀌면 최대 40초 기다리며 맨 앞 화면을 보고,
+  홈 화면(launcherx)이면 대시보드를 캐스트한다. 유튜브 등 다른 앱이 이어서 뜨면(TV가 마지막 앱을 띄운 경우) 건드리지 않는다.
+켜고 끄기: 표시 파일 tv_autostart_off 가 있으면 쉰다 — 텔레그램 'TV 자동 끔' / 'TV 자동 켜'.
+라디오는 마지막 상태 그대로(라디오가 켜진 채였으면 대시보드와 함께 소리도 남).
+ADB가 안 되면(TV 디버깅 꺼짐 등) 조용히 기다린다. 기록: tv_autostart.log
+"""
+import os, subprocess, sys, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BASE = os.path.dirname(HERE)
+TV = os.environ.get("TV_ADB", "10.42.0.14:5555")
+OFF = os.path.join(BASE, "tv_autostart_off")
+LOG = os.path.join(BASE, "tv_autostart.log")
+CAST = [os.path.expanduser("~/cast-venv/bin/python"), os.path.join(HERE, "tv_cast.py")]
+HOME_PKG = "com.google.android.apps.tv.launcherx"
+EVERY = 15
+
+
+def log(msg):
+    try:
+        lines = open(LOG, encoding="utf-8").readlines()[-199:] if os.path.exists(LOG) else []
+        lines.append("[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg))
+        open(LOG, "w", encoding="utf-8").writelines(lines)
+    except Exception:
+        pass
+
+
+def adb_state():
+    """(wakefulness, 맨 앞 패키지) 또는 (None, None)."""
+    try:
+        subprocess.run(["adb", "connect", TV], capture_output=True, timeout=10)
+        r = subprocess.run(["adb", "-s", TV, "shell",
+                            "dumpsys power | grep -m1 mWakefulness=; dumpsys activity activities | grep -m1 mResumedActivity"],
+                           capture_output=True, text=True, timeout=15)
+    except Exception:
+        return None, None
+    return parse(r.stdout or "")
+
+
+def parse(out):
+    """(순수) → (wakefulness, 패키지)."""
+    wake = pkg = None
+    for ln in out.splitlines():
+        ln = ln.strip()
+        if ln.startswith("mWakefulness="):
+            wake = ln.split("=", 1)[1].strip()
+        elif ln.startswith("mResumedActivity:"):
+            for tok in ln.split():
+                if "/" in tok:
+                    pkg = tok.split("/", 1)[0]; break
+    return wake, pkg
+
+
+def turned_on(prev, cur):
+    """(순수) 꺼짐 → 켜짐 전이인가."""
+    return prev in ("Asleep", "Dozing") and cur == "Awake"
+
+
+def main():
+    prev = None
+    log("시작")
+    while True:
+        wake, pkg = adb_state()
+        if wake and turned_on(prev, wake) and not os.path.exists(OFF):
+            log("TV 켜짐 감지(맨 앞 %s)" % pkg)
+            for _ in range(8):                       # 켜진 직후 홈/마지막 앱이 뜰 때까지 최대 40초
+                if pkg == HOME_PKG:
+                    r = subprocess.run(CAST, capture_output=True, text=True, timeout=120, cwd=BASE)
+                    log("홈 화면 → 대시보드 캐스트: %s" % ((r.stdout or "").strip().splitlines() or ["?"])[-1])
+                    break
+                if pkg and pkg not in (HOME_PKG, "com.google.android.tvlauncher", "com.android.systemui"):
+                    log("다른 앱(%s)이 떠서 그대로 둠" % pkg)
+                    break
+                time.sleep(5)
+                wake, pkg = adb_state()
+        if wake:
+            prev = wake
+        time.sleep(EVERY)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

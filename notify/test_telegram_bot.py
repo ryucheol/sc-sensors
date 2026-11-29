@@ -169,5 +169,18 @@ class ClockCommand(unittest.TestCase):
         self.assertEqual(bot.tv_args("TV 시계 끔"), ["--clock", "--chime", "off"])
 
 
+class TvAuto(unittest.TestCase):
+    def test_toggle(self):
+        import tempfile
+        old = bot.AUTO_OFF
+        bot.AUTO_OFF = os.path.join(tempfile.mkdtemp(), "off")
+        try:
+            self.assertIn("켜짐", bot.execute("TV 자동"))
+            self.assertIn("끔", bot.execute("TV 자동 끔")); self.assertTrue(os.path.exists(bot.AUTO_OFF))
+            self.assertIn("켬", bot.execute("TV 자동 켜")); self.assertFalse(os.path.exists(bot.AUTO_OFF))
+        finally:
+            bot.AUTO_OFF = old
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -4,6 +4,9 @@
 TV 브라우저에서 http://10.42.0.1:8080 을 열면 히터·온도·예보를 큰 글씨로 보여준다.
 - 표준 라이브러리만 사용(외부 CDN 없음 → 회선이 끊겨도 LAN에서 동작).
 - 명령은 받지 않는다(GET만). 농막 LAN(10.42.0.0/24)·Tailscale·로컬에서만 응답.
+  예외: /api/radio/step?d=±1 — 리모컨 CH▲/CH▼로 라디오 방송 앞뒤로(11-29).
+        /api/menu(GET 목록) · /api/menu/apply(POST) — 리모컨 메뉴(remote_menu.py 항목만, 텔레그램과 같은 execute로 실행,
+        2초에 1번·10분에 20번까지, 바꿀 때마다 텔레그램에 조용히 기록). 동파로 바꾸는 항목은 없다.
 - /api/status : 상태 JSON(30초마다 페이지가 가져감)
 - /radio.aac  : KBS 클래식 FM(1FM) 중계 — tv_radio_on 파일이 있을 때만. KBS가 주는 서명 주소(HLS)를 매번 새로 받아
                 ffmpeg로 형식만 바꿔(-c:a copy, 재압축 없음) ADTS AAC로 흘려보낸다(약 190kbps ≈ 시간당 85MB).
@@ -21,6 +24,48 @@ SERIES_STEP_MIN = 5    # 그래프 간격
 RADIO_FLAG = os.path.join(BASE, "tv_radio_on")   # 내용 첫 줄 = 방송 id(radio_stations.py)
 sys.path.insert(0, HERE)
 import radio_stations as rs                        # noqa: E402
+import remote_menu as rm                           # noqa: E402
+_menu_hist = []                                    # 메뉴 실행 시각(속도 제한)
+_menu_lock = threading.Lock()
+
+
+def menu_ctx():
+    return {"heater_state": jload("heater_state.json", {}) or {}, "fan_cmd": jload("fan_cmd.json", {}) or {},
+            "aux_cmd": jload("aux_cmd.json", {}) or {}, "radio": radio_station(), "now": time.time()}
+
+
+def menu_apply(item_id, value, ip):
+    """리모컨 메뉴 실행 → (ok, 문구). 텔레그램 봇과 같은 execute를 써서 잠금·동작이 같다."""
+    cmd, why = rm.command(item_id, value, menu_ctx())
+    if not cmd:
+        return False, why
+    now = time.time()
+    with _menu_lock:
+        _menu_hist[:] = [t for t in _menu_hist if now - t < 600]
+        if _menu_hist and now - _menu_hist[-1] < 2:
+            return False, "너무 빠름 — 잠시 뒤에"
+        if len(_menu_hist) >= 20:
+            return False, "10분에 20번까지"
+        _menu_hist.append(now)
+    nd = os.path.join(BASE, "notify")
+    if nd not in sys.path: sys.path.insert(0, nd)
+    try:
+        import telegram_bot as tb
+        out = str(tb.execute(cmd))
+    except Exception as e:
+        return False, "실행 실패: %s" % e
+    first = (out.strip().splitlines() or [""])[0]
+    try:
+        import telegram_notify as tg
+        tg.send("📺 TV 리모컨: %s → %s" % (cmd, first[:200]), silent=True)
+    except Exception:
+        pass
+    try:
+        with open(os.path.join(BASE, "tv_menu.log"), "a", encoding="utf-8") as f:
+            f.write("%s %s %s → %s\n" % (time.strftime("%m-%d %H:%M:%S"), ip, cmd, first[:120]))
+    except Exception:
+        pass
+    return not first.startswith(("⚠", "오류", "❌")), first
 _icy = {}                                          # 방송 id → (시각, 곡 제목)
 _vis = {}                                          # 접속 주소 → 마지막 화면 보임 상태(visible/hidden)
 
@@ -189,6 +234,27 @@ def series(now_ts):
     return out
 
 
+RADIO_LAST = os.path.join(BASE, "tv_radio_last")       # tv_cast.py와 같은 파일(마지막으로 들은 방송)
+
+
+def radio_step(d):
+    """라디오 방송을 d(±1)만큼 옮겨 켬. 꺼져 있었으면 마지막 방송(없으면 기본)을 켬 → 새 방송 id."""
+    cur = radio_station()
+    if cur:
+        sid = rs.step(cur, d)
+    else:
+        try:
+            sid = open(RADIO_LAST, encoding="utf-8").read().strip()
+        except OSError:
+            sid = ""
+        sid = sid if sid in rs.STATIONS else rs.DEFAULT
+    with open(RADIO_FLAG, "w", encoding="utf-8") as f:
+        f.write("%s\n%s\n" % (sid, time.strftime("%Y-%m-%d %H:%M:%S")))
+    with open(RADIO_LAST, "w", encoding="utf-8") as f:
+        f.write(sid + "\n")
+    return sid
+
+
 def radio_info():
     sid = radio_station()
     if not sid:
@@ -256,6 +322,18 @@ class H(BaseHTTPRequestHandler):
                     return self._send(200, f.read(), "text/html; charset=utf-8")
             except Exception as e:
                 return self._send(500, "tv.html: %s" % e, "text/plain; charset=utf-8")
+        if path == "/api/menu":        # 리모컨 메뉴 목록과 지금 값
+            return self._send(200, json.dumps({"items": rm.describe(menu_ctx())}, ensure_ascii=False),
+                              "application/json; charset=utf-8")
+        if path == "/api/radio/step":  # 리모컨 CH▲(-1)/CH▼(+1): 라디오 방송만 앞뒤로(꺼져 있으면 마지막 방송 켜기)
+            q = self.path.split("?", 1)[1] if "?" in self.path else ""
+            d = -1 if "d=-1" in q else 1
+            sid = radio_step(d)
+            st = rs.STATIONS[sid]
+            return self._send(200, json.dumps({"radio": True, "radio_st": sid, "radio_name": st["name"],
+                                               "radio_num": rs.ORDER.index(sid) + 1, "radio_count": len(rs.ORDER),
+                                               "radio_icon": rs.ICON.get(st.get("group"), "📻")},
+                                              ensure_ascii=False), "application/json; charset=utf-8")
         if path == "/api/radio":       # 페이지가 3초마다 묻는 가벼운 상태(방송 id만, 바깥 통신 없음)
             sid = radio_station()
             return self._send(200, json.dumps({"radio": bool(sid), "radio_st": sid}), "application/json")
@@ -343,6 +421,17 @@ class H(BaseHTTPRequestHandler):
                 except Exception: pass
             with _radio_lock:
                 _radio_n[0] -= 1
+
+    def do_POST(self):
+        if not self._allowed():
+            return self._send(403, "forbidden", "text/plain; charset=utf-8")
+        path = self.path.split("?")[0]
+        if path != "/api/menu/apply":
+            return self._send(404, "not found", "text/plain; charset=utf-8")
+        from urllib.parse import parse_qs
+        q = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+        ok, msg = menu_apply((q.get("id") or [""])[0], (q.get("v") or [""])[0], self.client_address[0])
+        return self._send(200, json.dumps({"ok": ok, "msg": msg}, ensure_ascii=False), "application/json; charset=utf-8")
 
 
 if __name__ == "__main__":

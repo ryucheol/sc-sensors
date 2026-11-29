@@ -1,0 +1,13 @@
+[Unit]
+Description=TV 켜지면 난방 대시보드 자동 캐스트 (ADB로 전원 감시) [user service]
+
+[Service]
+Type=simple
+WorkingDirectory=/home/ryuch/smart-cabin
+ExecStart=/home/ryuch/cast-venv/bin/python /home/ryuch/smart-cabin/dashboard/tv_autostart.py
+Restart=always
+RestartSec=30
+Nice=10
+
+[Install]
+WantedBy=default.target

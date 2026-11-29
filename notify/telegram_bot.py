@@ -61,6 +61,7 @@ HELP = """🏠 동지집 봇 명령 (Pi 터미널에서도 같음. 시트 '명�
   불 기록 <등> — 리모컨 켜기→끄기 버튼을 눌러 코드 저장 · 불 학습 <등> — 수신기 학습 버튼 3번 직후 보내기
 • TV / TV 끔 — 거실 TV(구글 TV)에 난방 대시보드 캐스트 / 닫기 (TV가 꺼져 있으면 실패)
 • TV 라디오 / TV 라디오 끔 — 대시보드에 클래식 라디오 소리 함께(시간당 60~85MB)
+• TV 자동 켜|끔 — TV를 켜서 홈 화면이 뜨면 대시보드 자동 캐스트(기본 켜짐)
 • 시계 / 시계 베타 — TV에 내 시계(clock-cdafab.gitlab.io, /beta/) 띄우기 (대시보드로 돌아가려면 TV)
 • 시계 60|30|10|끔 (= /clock 10, 시계 시보 30, 시계 베타 60) — 시계를 그 시보 간격으로 다시 띄움
 • 라디오 — 방송 버튼판 열기(누르면 바로 바뀜) / 라디오 목록 / 라디오 3 / 라디오 YTN / 라디오 다음 / 라디오 끔
@@ -173,6 +174,22 @@ def radio_keyboard():
         return None
 
 
+AUTO_OFF = os.path.join(REPO, "tv_autostart_off")
+
+
+def tv_auto(cmd):
+    """'TV 자동' 상태 / 'TV 자동 켜|끔' — TV를 켜면 대시보드 자동 캐스트(dashboard/tv_autostart.py)."""
+    rest = cmd.split()[2:] if len(cmd.split()) > 2 else []
+    if rest and rest[0] in TV_OFF:
+        open(AUTO_OFF, "w").write(time.strftime("%Y-%m-%d %H:%M:%S\n"))
+        return "✅ TV 자동 대시보드 끔 — TV를 켜도 그대로"
+    if rest and rest[0] in ("켜", "켬", "on", "켜기"):
+        try: os.remove(AUTO_OFF)
+        except OSError: pass
+        return "✅ TV 자동 대시보드 켬 — TV를 켜서 홈 화면이 뜨면 대시보드를 띄움"
+    return "TV 자동 대시보드: %s ('TV 자동 켜|끔')" % ("꺼짐" if os.path.exists(AUTO_OFF) else "켜짐")
+
+
 def tv_cast(cmd, run=None):
     """TV 대시보드 캐스트/닫기. tv_cast.py 출력 마지막 줄을 답장으로."""
     import subprocess
@@ -196,6 +213,8 @@ def execute(cmd):
         return with_markup("버튼을 닫았습니다. 다시 열려면 '라디오'", {"remove_keyboard": True})
     if verb in ("라디오", "시계"):                   # '라디오 3 Venice', '시계 베타' → 'TV 라디오 …', 'TV 시계 …'
         cmd = "TV " + cmd; verb = "TV"
+    if verb.upper() == "TV" and len(cmd.split()) > 1 and cmd.split()[1] == "자동":
+        return tv_auto(cmd)
     if verb.upper() == "TV":
         out = tv_cast(cmd)
         if tv_args(cmd)[:1] == ["--radio"]:
