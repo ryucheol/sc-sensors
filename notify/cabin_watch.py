@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""농막 감시 → 텔레그램: 과열 · 히터 오류 · 동파 위험(실측·예보) · 결로 주의 · 건조(난방 모드만). 설계·설정: docs/TELEGRAM.ko.md §4
+"""농막 감시 → 텔레그램: 과열(히터 켜짐) · 더움(히터 꺼짐: 낮=햇볕) · 히터 오류 · 동파 위험(실측·예보) · 결로 주의 · 건조(난방 모드만). 설계·설정: docs/TELEGRAM.ko.md §4
 
 히터 제어기(heater_control.py)와 음성 경보(alert_sound.py)는 건드리지 않고, 그들이 남기는 파일만 읽는다.
   heater_status.json(제어기 스냅샷) · heater_state.json(모드·임계) · latest.json(센서) · forecast.json(단기예보)
@@ -56,11 +56,11 @@ DEFAULTS = {
     "dry_recover": 33.0,
     "dry_min": 30,
     # 다시 알리는 간격(분)
-    "remind_min": {"overheat": 30, "frost_stuck": 60, "low_indoor": 60, "heater_fault": 180,
+    "remind_min": {"overheat": 30, "warm": 180, "frost_stuck": 60, "low_indoor": 60, "heater_fault": 180,
                    "plug_comm": 180, "controller_down": 180, "sensor_lost": 360, "forecast_frost": 720,
                    "condense": 120, "dry": 180},
 }
-ALARMS = ("overheat", "frost_stuck", "low_indoor", "heater_fault", "plug_comm",
+ALARMS = ("overheat", "warm", "frost_stuck", "low_indoor", "heater_fault", "plug_comm",
           "controller_down", "sensor_lost", "forecast_frost", "condense", "dry")
 DRY_TIPS = ("대처: 주전자 약불로 잠깐 끓이기 · 실내에 빨래 널기 · 물그릇 두기 (목표 35~40%, 바깥 영하인 밤엔 40% 넘기지 않기 — 결로)")
 
@@ -172,13 +172,22 @@ def evaluate(now, cfg, state, status, latest, fc, fc_mtime=None, prev=None):
                               "📡 실내 센서 수신 끊김(%s): %d분 넘게 새 값 없음. 게이트웨이·센서 배터리 확인" % (", ".join(lost), stale_min),
                               "✅ 실내 센서 수신 복귀")
 
-    # ── 과열(모든 모드) ──
+    # ── 과열(모든 모드) ── 히터가 켜져 있거나 상태를 모르면 🔥 과열(이상), 꺼져 있으면 '더움'(햇볕 등, 11-29)
     hot = [(n, t, N["overheat_c"][n]) for n, t in temps.items() if n in N["overheat_c"] and t >= N["overheat_c"][n]]
     if temps:
-        out["overheat"] = (bool(hot),
-                           "🔥 과열: " + ", ".join("%s %s°C(기준 %s)" % (n, _f1(t), _f1(th)) for n, t, th in hot)
-                           + " · 모드 %s · 히터 %s" % (mode_kr, _heater_txt(status)),
-                           "✅ 과열 해소: " + ", ".join("%s %s°C" % (n, _f1(t)) for n, t in sorted(temps.items())))
+        heater_off = bool(status) and not status.get("relay") and (status.get("watt") or 0) < 50
+        which = ", ".join("%s %s°C(기준 %s)" % (n, _f1(t), _f1(th)) for n, t, th in hot)
+        now_txt = ", ".join("%s %s°C" % (n, _f1(t)) for n, t in sorted(temps.items()))
+        out["overheat"] = (bool(hot) and not heater_off,
+                           "🔥 과열: " + which + " · 모드 %s · 히터 %s" % (mode_kr, _heater_txt(status)),
+                           "✅ 과열 해소: " + now_txt)
+        if heater_off:
+            day = 7 <= time.localtime(now).tm_hour < 17
+            out["warm"] = (bool(hot),
+                           ("☀️ 햇볕으로 더움: " if day else "🌡 더움(히터 꺼짐): ") + which + " · 히터 꺼짐 — "
+                           + ("창이나 문을 5~10분 열면 금방 내려갑니다(그대로 두면 열이 쌓여 저녁 난방이 늦게 시작)"
+                              if day else "조리·사람 등 다른 열 · 창을 잠깐 열어 식히기"),
+                           "✅ 더위 풀림: " + now_txt)
 
     if alive:
         t_ctl = status.get("t_ctl"); watt = status.get("watt") or 0

@@ -43,6 +43,19 @@ class Evaluate(unittest.TestCase):
     def test_all_quiet(self):
         self.assertEqual(on(ev(f=fc(-2))), [])
 
+    def test_warm_when_heater_off(self):
+        # NOW는 새벽 3시 → 밤 문구. 히터가 꺼져 있으면 '과열'이 아니라 '더움'
+        d = ev(st=status(mode="comfort", relay=False, watt=0), lt=latest(floor=28.1))
+        self.assertNotIn("overheat", on(d)); self.assertIn("warm", on(d))
+        self.assertNotIn("햇볕", d["warm"][1])
+        noon = NOW + 9 * 3600                                    # 낮 12시 → 햇볕 문구
+        st = status(mode="comfort", relay=False, watt=0, updated=stamp(noon - 60))
+        lt = {"내부1층": {"temp": 28.1, "time_ms": (noon - 60) * 1000}, "다락": {"temp": 28.5, "time_ms": (noon - 60) * 1000}}
+        d = cw.evaluate(noon, CFG, {}, st, lt, fc(-2))
+        self.assertIn("warm", on(d)); self.assertIn("햇볕", d["warm"][1])
+        d = ev(st=status(mode="comfort", relay=True, watt=1800), lt=latest(floor=28.1))   # 히터 켜짐 → 과열
+        self.assertIn("overheat", on(d)); self.assertNotIn("warm", d)
+
     def test_overheat_any_mode(self):
         d = ev(st=status(mode="frost", relay=True, watt=1102), lt=latest(floor=29.0))
         self.assertIn("overheat", on(d))
@@ -97,7 +110,7 @@ class Evaluate(unittest.TestCase):
 
     def test_config_override(self):
         cfg = dict(CFG, notify={"overheat_c": {"내부1층": 25}})
-        self.assertIn("overheat", on(ev(lt=latest(floor=25.5), cfg=cfg)))
+        self.assertIn("warm", on(ev(lt=latest(floor=25.5), cfg=cfg)))   # 히터 꺼짐 → 더움(기준은 같은 overheat_c)
         self.assertEqual(cw.ncfg(cfg)["overheat_c"]["다락"], 32.0)   # 나머지 기본값 유지
 
 
