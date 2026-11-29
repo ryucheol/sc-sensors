@@ -1,26 +1,31 @@
 # -*- coding: utf-8 -*-
-"""TV 대시보드 지키기 — 구글 TV가 화면보호기(앰비언트)로 넘어가면 대시보드를 다시 캐스트한다.
+"""TV 대시보드 지키기 — 대시보드를 띄워 둔 동안 구글 TV가 화면보호기로 넘어가지 않게 한다.
 
-구글 TV는 입력·영상 재생이 없으면 화면보호기로 넘어가고, TCL 75Q6C엔 '사용 안 함' 메뉴가 없다(11-29).
-페이지에 무음 영상을 넣는 방법은 화면이 0.5초마다 깜박여서 버렸다.
+구글 TV는 입력이 10분(screen_off_timeout 600000) 없으면 화면보호기(Backdrop 드림)로 넘어가고, TCL 75Q6C엔
+'사용 안 함' 메뉴가 없다. 캐스트 상태로는 알 수 없다(화면보호기가 위에 덮여도 앱은 DashCast로 보임, 11-29).
+페이지 무음 영상은 0.5초마다 깜박여서 버렸다.
 
-동작(cron 3분마다, ~/cast-venv/bin/python):
-  - tv_cast.py가 캐스트에 성공하면 표시 파일 tv_dash_wanted 를 만들고, '--stop'(텔레그램 'TV 끔')이면 지운다.
-  - 표시 파일이 없으면 아무것도 안 한다(TV를 건드리지 않음).
-  - TV 앱이 DashCast면 그대로. 화면보호기(Backdrop 등)면 다시 캐스트.
-  - 그 밖의 앱(유튜브·넷플릭스 등)이나 앱 없음(홈 화면)이면 사람이 다른 걸 하는 것 → 표시 파일을 지우고 손 떼기.
-  - TV가 꺼져 있으면(못 찾음) 표시 파일은 두고 넘어감 — 켜면 홈 화면이라 위 규칙으로 손 뗌.
-기록: tv_keep.log (앱 id를 남겨 화면보호기가 어떤 id로 보이는지 확인)
+방법(11-29, ADB): TV 개발자 옵션 'USB 디버깅'을 켜면 5555 포트로 Pi가 adb 연결(처음 한 번 TV에서 허용).
+  - 표시 파일 tv_dash_wanted(tv_cast.py가 캐스트하면 만들고 --stop이면 지움)가 없으면 아무것도 안 한다.
+  - 맨 앞 화면이 캐스트(mediashell)면: 화면에 아무 변화 없는 키(왼쪽 Shift)를 보내 '사용자 있음' 시간을 새로 고친다
+    → 10분 타이머가 다시 시작돼 화면보호기가 안 뜬다. 이미 화면보호기(Dreaming)면 같은 키로 깨운다.
+  - 맨 앞이 다른 앱(유튜브·홈·설정 등)이면 사람이 다른 걸 하는 것 → 표시 파일을 지우고 손 뗀다.
+  - TV가 꺼져 있으면(Asleep) 넘어간다.
+  - adb가 안 되면(설치 안 됨·TV 디버깅 꺼짐) 예전 방식: 캐스트 앱이 화면보호기 앱이면 다시 캐스트.
+cron 3분마다(~/cast-venv/bin/python). 기록: tv_keep.log
 """
-import os, sys, time
+import os, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 WANT = os.path.join(BASE, "tv_dash_wanted")
 LOG = os.path.join(BASE, "tv_keep.log")
+TV = os.environ.get("TV_ADB", "10.42.0.14:5555")
+CAST_PKG = "com.google.android.apps.mediashell"
+POKE_KEY = "KEYCODE_SHIFT_LEFT"
 DASHCAST = "84912283"
-AMBIENT_IDS = {"E8C28D3C"}                      # 크롬캐스트 Backdrop(화면보호기)
+AMBIENT_IDS = {"E8C28D3C"}
 AMBIENT_WORDS = ("backdrop", "ambient", "screensaver", "화면 보호", "앰비언트")
 
 
@@ -33,8 +38,49 @@ def log(msg):
         pass
 
 
+def adb(*args, timeout=15):
+    r = subprocess.run(["adb", "-s", TV] + list(args), capture_output=True, text=True, timeout=timeout)
+    return r.returncode, (r.stdout or "") + (r.stderr or "")
+
+
+def tv_state():
+    """(맨 앞 패키지, wakefulness) 또는 None(adb 안 됨)."""
+    try:
+        subprocess.run(["adb", "connect", TV], capture_output=True, text=True, timeout=15)
+        rc, out = adb("shell", "dumpsys activity activities | grep -m1 mResumedActivity; "
+                               "dumpsys power | grep -m1 mWakefulness=")
+    except Exception:
+        return None
+    if rc != 0 or "mWakefulness=" not in out:
+        return None
+    return parse_state(out)
+
+
+def parse_state(out):
+    """(순수) dumpsys 출력 → (패키지 또는 None, wakefulness)."""
+    pkg = None; wake = None
+    for ln in out.splitlines():
+        ln = ln.strip()
+        if ln.startswith("mResumedActivity:"):
+            for tok in ln.split():
+                if "/" in tok:
+                    pkg = tok.split("/", 1)[0]; break
+        elif ln.startswith("mWakefulness="):
+            wake = ln.split("=", 1)[1].strip()
+    return pkg, wake
+
+
+def decide(pkg, wake):
+    """(순수) → 'skip'(꺼짐) | 'poke'(키 보내기) | 'release'(손 떼기)."""
+    if wake in ("Asleep", "Dozing"):
+        return "skip"
+    if pkg == CAST_PKG:
+        return "poke"
+    return "release"
+
+
 def classify(app_id, name):
-    """(순수) → 'dash' | 'ambient' | 'other'."""
+    """(순수, 예전 방식) → 'dash' | 'ambient' | 'other'."""
     if app_id == DASHCAST:
         return "dash"
     if app_id in AMBIENT_IDS or any(w in (name or "").lower() for w in AMBIENT_WORDS):
@@ -42,14 +88,33 @@ def classify(app_id, name):
     return "other"
 
 
-def main():
-    if not os.path.exists(WANT):
+def release(why):
+    log("%s → 대시보드 지키기 중지" % why)
+    try: os.remove(WANT)
+    except OSError: pass
+
+
+def main_adb(state):
+    pkg, wake = state
+    act = decide(pkg, wake)
+    if act == "skip":
         return 0
+    if act == "release":
+        release("맨 앞 %s (%s)" % (pkg, wake))
+        return 0
+    rc, out = adb("shell", "input", "keyevent", POKE_KEY)
+    if wake == "Dreaming":
+        log("화면보호기 중 → 키로 깨움 (rc %s)" % rc)
+    elif rc != 0:
+        log("키 보내기 실패: %s" % out.strip()[:120])
+    return 0
+
+
+def main_cast():
     import tv_cast
     tv, allc, br = tv_cast.find_tv(timeout=10)
     try:
         if not tv:
-            log("TV 못 찾음(꺼짐?) — 다음에 다시")
             return 0
         tv.wait(timeout=10)
         st = tv.status
@@ -58,13 +123,10 @@ def main():
         if kind == "dash":
             return 0
         if kind == "ambient":
-            log("화면보호기(%s %s) → 대시보드 다시 캐스트" % (app_id, name))
-            rc = tv_cast.run(tv, allc, argv=[])
-            log("다시 캐스트 결과 %s" % rc)
+            log("(adb 없음) 화면보호기(%s %s) → 다시 캐스트" % (app_id, name))
+            tv_cast.run(tv, allc, argv=[])
             return 0
-        log("다른 앱/홈(%s %s) → 대시보드 지키기 중지" % (app_id, name))
-        try: os.remove(WANT)
-        except OSError: pass
+        release("(adb 없음) 다른 앱/홈(%s %s)" % (app_id, name))
         return 0
     finally:
         try:
@@ -72,6 +134,15 @@ def main():
         except Exception:
             pass
         br.stop_discovery()
+
+
+def main():
+    if not os.path.exists(WANT):
+        return 0
+    st = tv_state()
+    if st is not None:
+        return main_adb(st)
+    return main_cast()
 
 
 if __name__ == "__main__":
