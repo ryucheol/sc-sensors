@@ -90,7 +90,7 @@ src=$(ip -4 route show default dev "$WIFI" | awk '{for(i=1;i<NF;i++) if($i=="src
 if [ -z "$gw" ]; then            # Wi-Fi가 아예 끊김 → NM이 이미 eth1로 넘김. 안내(처음 한 번 + 30분마다 최대 4번)
   case "$mode" in
     normal)
-      mode=gone; failed_at=$(date +%s); hist=""
+      mode=gone; failed_at=$(date +%s); hist=""; date +%s > /run/uplink_switch; chmod 644 /run/uplink_switch 2>/dev/null
       log "Wi-Fi 끊김(${last_ssid:-?}) → $LTE"
       notify "📶 Wi-Fi(${last_ssid:-?}) 연결 끊김(라우터 꺼짐 등) → 6GB 동글로 통신. 다시 붙으면 인터넷이 3분 연속 정상인지 보고 돌아감"
       say_gone; said=$(date +%s); said_n=1 ;;
@@ -111,9 +111,11 @@ hist="${hist}${b}"                             # 최근 WIN번(11-29 고침: ech
 [ ${#hist} -gt $WIN ] && hist="${hist:${#hist}-$WIN}"   # (WIN보다 짧을 때 ${hist: -5}는 빈 글자라 길이 확인 후 자름)
 bad=$(echo -n "$hist" | tr -cd 1 | wc -c)
 
+switched() { date +%s > /run/uplink_switch; chmod 644 /run/uplink_switch 2>/dev/null; }   # TV 라디오 중계가 새 회선으로 바로 다시 열게
 set_metric() {   # $1 metric — wlan0 기본 경로를 그 metric 하나만 남김
   ip -4 route show default dev "$WIFI" | while read -r line; do ip route del $line 2>/dev/null; done
   ip route add default via "$gw" dev "$WIFI" proto dhcp ${src:+src $src} metric "$1" 2>/dev/null
+  switched
 }
 
 if [ "$mode" = gone ]; then      # 와이파이가 다시 붙음 → 동글 유지(600으로 내림), 인터넷 3분 연속 정상이면 아래 failover 분기가 되돌림

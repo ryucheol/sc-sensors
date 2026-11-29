@@ -291,6 +291,17 @@ def write_atomic(path, text):
     os.replace(tmp, path)
 
 
+SWITCH = os.environ.get("UPLINK_SWITCH", "/run/uplink_switch")   # uplink_failover.sh가 기본 회선을 바꿀 때마다 새로 씀
+
+
+def switched_since(t):
+    """t 뒤에 회선이 바뀌었나(라디오 중계를 새 회선으로 다시 열게, 11-29: 복귀 때 20초 끊김 → 줄이기)."""
+    try:
+        return os.path.getmtime(SWITCH) > t
+    except OSError:
+        return False
+
+
 def same_origin(headers):
     """(순수) 바꾸는 요청이 대시보드 페이지에서 온 것인가(CSRF 막기, 11-29).
     전용 헤더 X-TV-Dash: 1 필수 — 다른 사이트의 페이지는 이 헤더를 붙이면 사전 확인(OPTIONS)이 필요한데 여기선 받지 않음.
@@ -427,7 +438,7 @@ class H(BaseHTTPRequestHandler):
             if _radio_n[0] >= RADIO_MAX:
                 return self._send(503, "busy", "text/plain; charset=utf-8")
             _radio_n[0] += 1
-        p = None
+        p = None; t_start = time.time()
         try:
             try:
                 urls = [stream_url(st)] + list(st.get("alt") or [])
@@ -465,6 +476,8 @@ class H(BaseHTTPRequestHandler):
                 if time.time() - chk > 2:
                     chk = time.time()
                     if radio_station() != sid:      # 꺼졌거나 다른 방송으로 바뀜 → 끊음(페이지가 새로 연결)
+                        break
+                    if switched_since(t_start):     # 회선이 바뀜(uplink_failover) → 옛 회선 연결은 곧 죽으니 바로 끊고 새로
                         break
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass

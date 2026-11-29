@@ -175,7 +175,7 @@ function radioStart() {
   document.body.appendChild(a);
   try { var p = a.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
 }
-function radioAgain() { if (radioOn) { clearTimeout(radioRetry); radioRetry = setTimeout(radioStart, 5000); } }
+function radioAgain() { if (radioOn) { clearTimeout(radioRetry); radioRetry = setTimeout(radioStart, 2000); } }   // 회선이 바뀌어 끊겨도 2초 뒤 다시
 function radioSync(want, st) {
   var a = document.getElementById("radio");
   if (document.hidden) {                      // 다른 앱이 앞에 있음 → 소리 멈춤(돌아오면 이어서)
