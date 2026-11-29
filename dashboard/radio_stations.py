@@ -46,10 +46,17 @@ STATIONS = {   # 넣은 순서 = 번호(1부터)
     "cnbc":      {"name": "CNBC International", "group": "경제", "kind": "icy", "fmt": "mp3", "btn": "CNBC",
                   "url": "https://tunein.cdnstream1.com/6288_128.mp3",
                   "note": "CNBC 경제 뉴스·시장(TV 오디오), 영어 · 약 58MB/시간"},
+    # 11-29 추가: 일본 국내 NHK 라디오 1(simul*.nhk)은 해외 403 → 해외용 NHK WORLD 라디오 일본(라디오 1 뉴스 동시 방송 포함)
+    "nhk":       {"name": "NHK WORLD 라디오 일본", "group": "아시아", "kind": "hls", "fmt": "aac", "btn": "NHK",
+                  "url": "https://masterpl.hls.nhkworld.jp/hls/r1/live/master.m3u8",
+                  "note": "일본 NHK 해외 일본어 방송(라디오 1 뉴스 동시 방송), 일본어 · 약 21MB/시간"},
+    "cnr":       {"name": "中国之声 (CNR)", "group": "아시아", "kind": "hls", "fmt": "aac", "btn": "中国之声",
+                  "url": "http://ngcdn001.cnr.cn/live/zgzs/index.m3u8",
+                  "note": "중국 중앙인민방송 뉴스 채널, 중국어(보통화) · 약 21MB/시간"},
 }
 DEFAULT = "kbs"
 ORDER = list(STATIONS)
-ICON = {"클래식": "🎻", "뉴스": "📻", "경제": "📈"}
+ICON = {"클래식": "🎻", "뉴스": "📻", "경제": "📈", "아시아": "🌏"}
 
 ALIASES = {
     "kbs": "kbs", "케이비에스": "kbs", "클래식fm": "kbs", "1fm": "kbs", "kbs클래식": "kbs",
@@ -63,6 +70,8 @@ ALIASES = {
     "wnyc": "wnyc", "npr": "wnyc", "미국뉴스": "wnyc", "엔피알": "wnyc", "미국": "wnyc",
     "bloomberg": "bloomberg", "블룸버그": "bloomberg", "증권": "bloomberg", "시황": "bloomberg",
     "cnbc": "cnbc", "씨엔비씨": "cnbc", "경제": "cnbc",
+    "nhk": "nhk", "엔에이치케이": "nhk", "일본": "nhk", "일본어": "nhk", "일본뉴스": "nhk",
+    "cnr": "cnr", "중국": "cnr", "중국어": "cnr", "중국뉴스": "cnr", "중국지성": "cnr", "中国之声": "cnr",
 }
 
 
@@ -104,6 +113,7 @@ def keyboard():
             rows.append(row); row = []
     if row:
         rows.append(row)
+    rows.append([{"text": "🔉 V−"}, {"text": "🔊 V+"}])        # 지금 방송 음량 보정 ∓1 dB(방송마다 저장, 사용자 11-29)
     rows.append([{"text": "라디오 다음"}, {"text": "라디오 끔"}, {"text": "⌨ 버튼 닫기"}])
     return {"keyboard": rows, "resize_keyboard": True}
 

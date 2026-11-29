@@ -34,11 +34,11 @@ ALWAYS_OK = ("상태", "경보", "도움", "현황", "센서")                  
 
 SLASH = {"start": "도움", "help": "도움", "status": "상태", "heat": "난방", "frost": "동파", "sleep": "취침",
          "arrive": "도착", "check": "점검", "weather": "기상", "alarms": "경보", "alarm": "경보",
-         "fan": "선풍기", "share": "공유", "sensors": "센서", "aux": "보조", "wake": "아침", "chime": "시보", "light": "다락등", "lights": "불", "tv": "TV", "radio": "라디오", "clock": "시계"}
+         "fan": "선풍기", "share": "공유", "sensors": "센서", "aux": "보조", "wake": "아침", "chime": "시보", "light": "다락등", "lights": "불", "tv": "TV", "radio": "라디오", "clock": "시계", "timer": "타이머"}
 WORDS = {"도움": "도움", "도움말": "도움", "help": "도움", "?": "도움", "경보": "경보", "알람": "경보", "tv": "TV", "티비": "TV", "radio": "라디오"}
 BOT_COMMANDS = [("status", "지금 상태"), ("sensors", "센서 온도·습도"), ("alarms", "켜진 경보"), ("heat", "난방 [ON] [OFF]"),
                 ("frost", "동파 [ON]"), ("sleep", "취침 [ON]"), ("arrive", "도착 HH:MM [내일] / 도착 취소"),
-                ("fan", "선풍기 켜|꺼|자동"), ("aux", "보조히터 켜|꺼|자동"), ("wake", "아침 난방 예약 06:00 [온도] / 끔"), ("share", "공유 [1시간] [100MB] / 끔 / 상태"), ("chime", "시보 켜|끔"), ("light", "다락등 켜|꺼"), ("lights", "불 켜|꺼 <등|1층|전체> / 불 상태"), ("tv", "TV 대시보드 켜|끔"), ("radio", "TV 라디오: 방송 버튼판·목록·끔"), ("clock", "TV 시계 [베타] [60|30|10|끔 = 시보 간격]"),
+                ("fan", "선풍기 켜|꺼|자동"), ("aux", "보조히터 켜|꺼|자동"), ("wake", "아침 난방 예약 06:00 [온도] / 끔"), ("share", "공유 [1시간] [100MB] / 끔 / 상태"), ("chime", "시보 켜|끔"), ("light", "다락등 켜|꺼"), ("lights", "불 켜|꺼 <등|1층|전체> / 불 상태"), ("tv", "TV 대시보드 켜|끔"), ("radio", "TV 라디오: 방송 버튼판·목록·끔"), ("clock", "TV 시계 [베타] [60|30|10|끔 = 시보 간격]"), ("timer", "타이머 20 [설거지] / 타이머 끔 — 시간 되면 Home Mini가 말함"),
                 ("check", "히터 점검"), ("weather", "기상청 → 시트 갱신"), ("help", "도움말")]
 
 HELP = """🏠 동지집 봇 명령 (Pi 터미널에서도 같음. 시트 '명령' 탭은 캘린더 도착 중계만)
@@ -65,11 +65,14 @@ HELP = """🏠 동지집 봇 명령 (Pi 터미널에서도 같음. 시트 '명�
 • 시계 / 시계 베타 — TV에 내 시계(clock-cdafab.gitlab.io, /beta/) 띄우기 (대시보드로 돌아가려면 TV)
 • 시계 60|30|10|끔 (= /clock 10, 시계 시보 30, 시계 베타 60) — 시계를 그 시보 간격으로 다시 띄움
 • 라디오 — 방송 버튼판 열기(누르면 바로 바뀜) / 라디오 목록 / 라디오 3 / 라디오 YTN / 라디오 다음 / 라디오 끔
-  (클래식 1~4: KBS·WQXR·Venice·Classique, 뉴스 5~8: KBS1라디오·MBC표준·YTN·CBS표준)
+  (클래식 1~4: KBS·WQXR·Venice·Classique, 뉴스 5~9: KBS1라디오·MBC표준·YTN·CBS표준·WNYC,
+   경제 10~11: Bloomberg·CNBC, 아시아 12~13: NHK 일본어·中国之声 중국어)
+• 라디오 음량 / 라디오 음량 크게|작게|3 — 지금 방송의 음량 보정(dB, 방송마다 저장. 리모컨 메뉴 '라디오 음량'도)
+• 타이머 20 설거지 / 타이머 / 타이머 끔 — N분 뒤 Home Mini "일어나서 설거지 하세요" + TV 알림(리모컨 메뉴 '타이머'도)
 • 시보 / 시보 켜 / 시보 끔 — Home Mini 시각·실내온도 안내(난방 모드 07~22시 정각·30분)
 • 조리 / 환기 — 열모델 학습에서 뺄 구간 기록(기본 조리 60분·환기 20분)
   예: 조리 40분 / 조리 끝 / 환기 12:30~12:50(지난 구간) / 조리 목록
-/로 시작해도 됩니다: /status /sensors /heat 25 /arrive 16:00 /fan /aux /wake /share /chime /light /lights /tv /radio /clock"""
+/로 시작해도 됩니다: /status /sensors /heat 25 /arrive 16:00 /fan /aux /wake /share /chime /light /lights /tv /radio /clock /timer"""
 
 
 def log(msg):
@@ -192,6 +195,25 @@ def tv_auto(cmd):
     return "TV 자동 대시보드: %s ('TV 자동 켜|끔')" % ("꺼짐" if os.path.exists(AUTO_OFF) else "켜짐")
 
 
+def radio_volume_cmd(cmd):
+    """'라디오 음량 [N|크게|작게]' — 지금 방송의 음량 보정(dB, 저장됨). TV는 3초 안에 반영."""
+    sys.path.insert(0, os.path.join(REPO, "dashboard"))
+    import radio_stations as rs, radio_gain as rg
+    try:
+        sid = rs.parse_flag(open(os.path.join(REPO, "tv_radio_on"), encoding="utf-8").read())
+    except OSError:
+        return "라디오가 꺼져 있음 — 방송을 켠 뒤 '라디오 음량 크게|작게|숫자'"
+    toks = cmd.split()[2:]
+    if toks:
+        a, cur = toks[0], rg.user_db(sid)
+        if a in ("크게", "+", "업", "up"): rg.set_user_db(sid, cur + 1)
+        elif a in ("작게", "-", "다운", "down"): rg.set_user_db(sid, cur - 1)
+        else:
+            try: rg.set_user_db(sid, float(a.replace("dB", "").replace("db", "")))
+            except ValueError: return "⚠ 예: 라디오 음량 크게 / 작게 / 3 / -2 / 0 (dB, %d~%+d)" % (rg.USER_MIN, rg.USER_MAX)
+    return rg.describe(sid, rs.STATIONS[sid]["name"])
+
+
 def radio_status_text():
     """'라디오' 답장: 지금 방송(파일만 읽음, TV는 건드리지 않음)."""
     try:
@@ -229,6 +251,15 @@ def execute(cmd):
     if verb == "경보": return alarms_text()
     if verb == "⌨":                                 # 라디오 버튼판 닫기
         return with_markup("버튼을 닫았습니다. 다시 열려면 '라디오'", {"remove_keyboard": True})
+    if verb == "타이머":                             # '타이머 20 설거지' / '타이머' / '타이머 끔' (notify/timer.py)
+        import timer
+        return timer.command(cmd)
+    if verb in ("🔉", "🔊"):                         # 버튼판 V−/V+ → 지금 방송 음량 ∓1 dB, 버튼판 유지
+        out = radio_volume_cmd("라디오 음량 " + ("작게" if verb == "🔉" else "크게"))
+        kb = radio_keyboard()
+        return with_markup(out, kb) if kb else out
+    if cmd.startswith("라디오 음량"):                 # 지금 방송 음량 보정: '라디오 음량' / '라디오 음량 3' / '라디오 음량 크게|작게'
+        return radio_volume_cmd(cmd)
     if cmd.strip() == "라디오":                      # 그냥 '라디오'(= /radio)는 버튼판만 — 켜지 않음(11-29). 켜기는 'TV 라디오'·번호
         kb = radio_keyboard()
         return with_markup(radio_status_text(), kb) if kb else radio_status_text()

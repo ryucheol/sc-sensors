@@ -25,13 +25,25 @@ RADIO_FLAG = os.path.join(BASE, "tv_radio_on")   # 내용 첫 줄 = 방송 id(ra
 sys.path.insert(0, HERE)
 import radio_stations as rs                        # noqa: E402
 import remote_menu as rm                           # noqa: E402
+import radio_gain as rg                            # noqa: E402  방송별 음량 맞추기
 _menu_hist = []                                    # 메뉴 실행 시각(속도 제한)
 _menu_lock = threading.Lock()
 
 
 def menu_ctx():
     return {"heater_state": jload("heater_state.json", {}) or {}, "fan_cmd": jload("fan_cmd.json", {}) or {},
-            "aux_cmd": jload("aux_cmd.json", {}) or {}, "radio": radio_station(), "now": time.time()}
+            "aux_cmd": jload("aux_cmd.json", {}) or {}, "radio": radio_station(), "timer": jload("timer.json", {}) or {},
+            "now": time.time()}
+
+
+def timer_info(now):
+    """대시보드용 타이머: 기다리는 중이면 남은 시간, 울렸는데 확인 전이면 ringing(1시간 지나면 숨김)."""
+    t = jload("timer.json", {}) or {}
+    if not t.get("due") or t.get("acked"):
+        return None
+    if t.get("fired"):
+        return {"what": t.get("what"), "ringing": True, "minutes": t.get("minutes")} if now - t["fired"] < 3600 else None
+    return {"what": t.get("what"), "due": int(t["due"]), "minutes": t.get("minutes")}
 
 
 def menu_apply(item_id, value, ip):
@@ -322,7 +334,7 @@ def radio_info():
     return {"radio": True, "radio_st": sid, "radio_name": st["name"],
             "radio_icon": rs.ICON.get(st.get("group"), "📻"),
             "radio_prog": kbs_prog(st.get("code", 24)) if st["kind"] == "kbs" else None,
-            "radio_track": icy_now(sid)}
+            "radio_track": icy_now(sid), "radio_vol": rg.station_volume(sid)}
 
 
 def status():
@@ -344,6 +356,7 @@ def status():
         "aux": jload("aux_status.json", {}) or {},
         "forecast": {"hourly": hourly, "daily": fc.get("daily") or {}, "base": fc.get("base")},
         "series": series(now_ts),
+        "timer": timer_info(now_ts),
         **radio_info(),
     }
 
@@ -393,11 +406,25 @@ class H(BaseHTTPRequestHandler):
             st = rs.STATIONS[sid]
             return self._send(200, json.dumps({"radio": True, "radio_st": sid, "radio_name": st["name"],
                                                "radio_num": rs.ORDER.index(sid) + 1, "radio_count": len(rs.ORDER),
-                                               "radio_icon": rs.ICON.get(st.get("group"), "📻")},
+                                               "radio_icon": rs.ICON.get(st.get("group"), "📻"),
+                                               "radio_vol": rg.station_volume(sid)},
                                               ensure_ascii=False), "application/json; charset=utf-8")
+        if path == "/api/radio/gain":  # 메뉴가 닫힌 채 리모컨 ▲(+1)/▼(-1): 지금 방송 음량 보정 ±1 dB(방송마다 저장, 11-29)
+            if not same_origin(self.headers):
+                return self._send(403, "forbidden", "text/plain; charset=utf-8")
+            sid = radio_station()
+            if not sid:
+                return self._send(200, json.dumps({"radio": False}), "application/json")
+            q = self.path.split("?", 1)[1] if "?" in self.path else ""
+            db = rg.set_user_db(sid, rg.user_db(sid) + (-1 if "d=-1" in q else 1))
+            return self._send(200, json.dumps({"radio": True, "radio_name": rs.STATIONS[sid]["name"], "db": db,
+                                               "radio_vol": rg.station_volume(sid), "max": rg.station_volume(sid) >= 1.0,
+                                               "min_db": rg.USER_MIN, "max_db": rg.USER_MAX}, ensure_ascii=False),
+                              "application/json; charset=utf-8")
         if path == "/api/radio":       # 페이지가 3초마다 묻는 가벼운 상태(방송 id만, 바깥 통신 없음)
             sid = radio_station()
-            return self._send(200, json.dumps({"radio": bool(sid), "radio_st": sid}), "application/json")
+            return self._send(200, json.dumps({"radio": bool(sid), "radio_st": sid,
+                                               "radio_vol": rg.station_volume(sid) if sid else 1.0}), "application/json")
         if path == "/radio.aac":
             return self._radio()
         if path == "/api/beacon":      # 화면 진단(크기·넘침) 기록 — 최근 50줄만
@@ -492,10 +519,15 @@ class H(BaseHTTPRequestHandler):
         if not self._allowed():
             return self._send(403, "forbidden", "text/plain; charset=utf-8")
         path = self.path.split("?")[0]
-        if path != "/api/menu/apply":
+        if path not in ("/api/menu/apply", "/api/timer/ack"):
             return self._send(404, "not found", "text/plain; charset=utf-8")
         if not same_origin(self.headers):
             return self._send(403, "forbidden", "text/plain; charset=utf-8")
+        if path == "/api/timer/ack":           # 울린 타이머를 TV에서 확인 → 다시 말하기 멈춤
+            nd = os.path.join(BASE, "notify")
+            if nd not in sys.path: sys.path.insert(0, nd)
+            import timer
+            return self._send(200, json.dumps({"ok": timer.cancel()}), "application/json")
         from urllib.parse import parse_qs
         q = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
         ok, msg = menu_apply((q.get("id") or [""])[0], (q.get("v") or [""])[0], self.client_address[0])

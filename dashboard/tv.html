@@ -42,6 +42,16 @@
              font-size: 2.6vw; font-weight: 700; color: #e6dcff; white-space: nowrap; }
   #chToast .sub { display: block; font-size: 1.1vw; font-weight: 400; color: var(--dim); margin-top: .4vw; }
   #radioInfo .nx { color: var(--dim); font-size: 1.1vw; margin-left: 1vw; }
+  /* 타이머: 머리줄 남은 시간 + 끝나면 화면 가운데 큰 알림(확인으로 닫음) */
+  #timerTag { font-size: 1.8vw; font-weight: 700; color: #ffd166; margin-left: 1.5vw; font-variant-numeric: tabular-nums; }
+  #timerAlarm { position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center;
+                background: rgba(10,12,20,.82); }
+  #timerAlarm.on { display: flex; }
+  #timerAlarm .box { text-align: center; background: #2a1f0a; border: .4vw solid #ffd166; border-radius: 2vw; padding: 3vw 5vw;
+                     animation: tpulse 1.2s ease-in-out infinite alternate; }
+  #timerAlarm .big { font-size: 6vw; font-weight: 800; color: #ffd166; }
+  #timerAlarm .sub { font-size: 1.8vw; color: var(--fg); margin-top: 1vw; }
+  @keyframes tpulse { from { box-shadow: 0 0 1vw #ffd166; } to { box-shadow: 0 0 5vw #ffd166; } }
 
   /* 온도 */
   #temps { display: block; }
@@ -92,7 +102,7 @@
 <body>
 <div id="wrap">
   <header>
-    <div><span id="clock">--:--</span><span id="date"></span></div>
+    <div><span id="clock">--:--</span><span id="date"></span><span id="timerTag"></span></div>
     <div id="radioInfo"></div>
     <div id="upd">불러오는 중…</div>
   </header>
@@ -148,7 +158,37 @@ function tick() {
   var d = new Date(), wd = "일월화수목금토";
   $("clock").textContent = pad(d.getHours()) + ":" + pad(d.getMinutes());
   $("date").textContent = (d.getMonth() + 1) + "월 " + d.getDate() + "일 (" + wd[d.getDay()] + ")";
+  timerTick();
 }
+// 타이머(서버 timer.json): 남은 시간은 매초 페이지가 직접 셈 → 0이 되면 바로 큰 알림. 확인(OK)·Esc로 닫으면 서버에도 알림(다시 말하기 멈춤)
+var timerSt = null, timerSkew = 0, timerDismissed = 0;
+function timerTick() {
+  var tag = $("timerTag"), al = document.getElementById("timerAlarm"), t = timerSt;
+  if (!t) { tag.textContent = ""; if (al) al.className = ""; return; }
+  var now = Date.now() / 1000 + timerSkew, ring = t.ringing || (t.due && t.due <= now);
+  if (ring) {
+    tag.textContent = "⏰ " + (t.what || "") + "!";
+    if (al && timerDismissed !== (t.due || 1)) {
+      al.querySelector(".big").textContent = "⏰ " + (t.what || "알림") + " 시간!";
+      al.querySelector(".sub").textContent = (t.minutes ? t.minutes + "분 지났습니다 · " : "") + "확인을 누르면 닫힘";
+      al.className = "on";
+    }
+  } else {
+    var s = Math.max(0, Math.round(t.due - now));
+    tag.textContent = "⏰ " + (t.what || "") + " " + Math.floor(s / 60) + ":" + pad(s % 60);
+    if (al) al.className = "";
+  }
+}
+function timerAck() {
+  var al = document.getElementById("timerAlarm");
+  if (!al || al.className !== "on") return false;
+  al.className = ""; timerDismissed = (timerSt && timerSt.due) || 1; timerSt = null; timerTick();
+  var x = new XMLHttpRequest(); x.open("POST", "/api/timer/ack?t=" + Date.now()); x.setRequestHeader("X-TV-Dash", "1"); x.send();
+  return true;
+}
+document.addEventListener("keydown", function (e) {     // 알림이 떠 있으면 확인·Esc·뒤로는 알림 닫기만(메뉴 안 열림)
+  if ((e.key === "Enter" || e.key === "Escape" || e.key === "Backspace") && timerAck()) { e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
 
 function temp(id, s, now) {
   var el = $(id);
@@ -161,7 +201,11 @@ function temp(id, s, now) {
 
 function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
 // KBS 클래식 FM(Pi 중계 /radio.aac): 상태의 radio가 켜지면 틀고, 꺼지면 멈추고 연결을 끊는다(데이터 절약).
-var radioOn = false, radioRetry = 0, radioSt = null;
+var radioOn = false, radioRetry = 0, radioSt = null, radioVol = 1;
+function radioSetVol(v) {                    // 방송별 음량 맞추기(서버 radio_gain.py가 계산, 0.05~1)
+  if (typeof v !== "number" || !(v > 0)) return;
+  radioVol = Math.min(1, v); var a = document.getElementById("radio"); if (a) a.volume = radioVol;
+}
 function radioKill() {                       // 옛 재생기를 완전히 버림(버퍼·연결·이벤트까지)
   var old = document.getElementById("radio");
   if (old) { old.id = ""; old.onerror = old.onended = null; try { old.pause(); } catch (e) {}
@@ -169,7 +213,7 @@ function radioKill() {                       // 옛 재생기를 완전히 버�
 }
 function radioStart() {
   clearTimeout(radioRetry); radioKill();
-  var a = document.createElement("audio"); a.id = "radio"; a.preload = "auto";
+  var a = document.createElement("audio"); a.id = "radio"; a.preload = "auto"; a.volume = radioVol;
   a.onerror = a.onended = function () { if (a.id === "radio") radioAgain(); };   // 지금 재생기의 사건만
   a.src = "/radio.aac?" + (radioSt || "") + "-" + Date.now();
   document.body.appendChild(a);
@@ -213,6 +257,10 @@ document.addEventListener("visibilitychange", function () {
 });
 function render(d) {
   last = d;
+  if (d.radio) radioSetVol(d.radio_vol);
+  timerSkew = d.now - Date.now() / 1000;                 // TV 시계가 어긋나도 Pi 시각 기준으로 셈
+  timerSt = d.timer || null; if (timerSt && timerSt.due && timerDismissed === timerSt.due) timerSt = null;
+  timerTick();
   radioSync(!!d.radio, d.radio_st);
   var rp = d.radio_prog, ri = $("radioInfo"), info = "";
   if (d.radio) {
@@ -370,7 +418,7 @@ document.addEventListener("keydown", function (e) {
       var r = JSON.parse(x.responseText), name = (r.radio_icon || "📻") + " " + r.radio_num + ". " + r.radio_name;
       chToast(name + '<span class="sub">CH▲ 앞 · ' + r.radio_num + "/" + r.radio_count + " · CH▼ 뒤 — 소리는 몇 초 뒤</span>");
       setRadioInfo($("radioInfo"), esc(name));          // 머리줄도 곡 정보를 기다리지 않고 바로
-      radioSync(true, r.radio_st); load();
+      radioSetVol(r.radio_vol); radioSync(true, r.radio_st); load();
     } catch (err) {}
   };
   x.send();
@@ -390,6 +438,7 @@ function radioPoll() {
   x.onload = function () {
     if (x.status !== 200) return;
     try { var r = JSON.parse(x.responseText);
+          if (r.radio) radioSetVol(r.radio_vol);             // 음량 보정을 바꾸면 3초 안에
           if (!!r.radio !== radioOn || (r.radio && r.radio_st !== radioSt)) { radioSync(!!r.radio, r.radio_st); load(); } } catch (e) {}
   };
   x.send();
@@ -413,8 +462,9 @@ tick(); setInterval(tick, 1000);
 load(); setInterval(load, 30000);
 </script>
 <div id="menu"><div class="tabs" id="menuTabs"></div><div class="val" id="menuVal"></div>
-  <div class="cur" id="menuCur"></div><div class="hint">◀ ▶ 항목 · ▲ ▼ 값 · 확인 적용 · 10초 뒤 닫힘 · CH 라디오</div></div>
+  <div class="cur" id="menuCur"></div><div class="hint">◀ ▶ 항목 · ▲ ▼ 값 · 확인 적용 · 10초 뒤 닫힘 · CH 라디오 · (메뉴 밖 ▲▼ = 방송 음량)</div></div>
 <div id="menuMsg"></div>
+<div id="timerAlarm"><div class="box"><div class="big"></div><div class="sub"></div></div></div>
 <script>
 // TV 리모컨 메뉴: 확인 = 열기/적용, ◀▶ 항목, ▲▼ 값. 항목은 서버(remote_menu.py)가 정한다 → 여기 고칠 필요 없음.
 (function () {
@@ -440,6 +490,22 @@ load(); setInterval(load, 30000);
     var v = M.pick[it.id];
     $m("menuVal").textContent = (v !== it.cur ? "▸ " : "") + label(it, v);
     $m("menuCur").textContent = "지금: " + label(it, it.cur) + (v !== it.cur ? "  →  확인을 누르면 적용" : "");
+  }
+  function gainStep(d) {
+    var x = new XMLHttpRequest(); x.open("GET", "/api/radio/gain?d=" + d + "&t=" + Date.now()); x.timeout = 5000;
+    x.setRequestHeader("X-TV-Dash", "1");
+    x.onload = function () {
+      if (x.status !== 200) return;
+      try {
+        var r = JSON.parse(x.responseText);
+        if (!r.radio) { chToast("📻 라디오 꺼짐" + '<span class="sub">CH▲▼로 켜기</span>'); return; }
+        radioSetVol(r.radio_vol);
+        var edge = (r.db >= r.max_db || r.max) ? " · 최대" : (r.db <= r.min_db ? " · 최소" : "");
+        chToast((d > 0 ? "🔊 " : "🔉 ") + esc2(r.radio_name) + " " + (r.db > 0 ? "+" : "") + r.db + " dB" +
+                '<span class="sub">볼륨 ' + Math.round(r.radio_vol * 100) + "%" + edge + " · ▲ 크게 ▼ 작게 · 이 방송에 저장</span>");
+      } catch (err) {}
+    };
+    x.send();
   }
   function openMenu() {
     var x = new XMLHttpRequest(); x.open("GET", "/api/menu?t=" + Date.now()); x.timeout = 5000;
@@ -486,7 +552,10 @@ load(); setInterval(load, 30000);
       if (M.open) apply(); else openMenu();
       return;
     }
-    if (!M.open) return;
+    if (!M.open) {                                      // 메뉴가 닫혀 있으면 ▲▼ = 지금 방송 음량 보정 ±1 dB(저장)
+      if (k === "ArrowUp" || k === "ArrowDown") { e.preventDefault(); if (!e.repeat) gainStep(k === "ArrowUp" ? 1 : -1); }
+      return;
+    }
     if (k === "ArrowLeft" || k === "ArrowRight") { e.preventDefault(); M.i = (M.i + (k === "ArrowRight" ? 1 : -1) + M.items.length) % M.items.length; render(); arm(); }
     else if (k === "ArrowUp" || k === "ArrowDown") { e.preventDefault(); step(k === "ArrowUp" ? 1 : -1); }
     else if (k === "Escape" || k === "Backspace") { e.preventDefault(); close(); }

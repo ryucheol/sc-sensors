@@ -12,10 +12,11 @@
   지금 값을 모르는(None) 항목은 ▲▼로 값을 고르기 전엔 확인을 눌러도 실행 안 함(확인 두 번 실수 방지, 11-29).
   current ctx → 지금 값(모르면 None — 화면에 '?' 표시, 처음 고르는 값은 목록 첫째)
   cmd     (값, ctx) → 실행할 명령 글자(텔레그램 명령과 같음). None이면 실행 거부.
-ctx = tv_dash.py가 모아 주는 상태 {"heater_state", "fan_cmd", "aux_cmd", "radio", "now"}.
+ctx = tv_dash.py가 모아 주는 상태 {"heater_state", "fan_cmd", "aux_cmd", "radio", "timer", "now"}.
 동파(떠남) 모드로 바꾸는 항목은 일부러 없다 — 리모컨 실수로 난방이 꺼지지 않게(사용자 11-29).
 """
 import radio_stations as rs
+import radio_gain as rg
 
 MANUAL_HOLD_S = 4 * 3600          # 선풍기·보조 수동 켜/꺼가 유지되는 시간(fan_control·aux_control 기본값)
 
@@ -41,10 +42,39 @@ def _manual_cur(cmdfile, ctx):
     return "auto"
 
 
+def _timer_running(ctx):
+    t = ctx.get("timer") or {}
+    return bool(t.get("due")) and not t.get("acked") and not t.get("fired") and t["due"] > ctx.get("now", 0)
+
+
+def _timer_options(ctx):
+    """타이머: 돌고 있으면 맨 앞에 '남은 시간(그대로)', 그다음 5~60분, 끄기."""
+    t = ctx.get("timer") or {}
+    opts = []
+    if _timer_running(ctx):
+        s = int(t["due"] - ctx.get("now", 0))
+        opts.append(("run", "⏰ %s %d분 %02d초 남음" % (t.get("what") or "", s // 60, s % 60)))
+    opts += [(str(m), "%d분 뒤 설거지 알림" % m) for m in (5, 10, 15, 20, 30, 45, 60)]
+    opts.append(("off", "타이머 끄기"))
+    return opts
+
+
+def _radio_vol_options(ctx):
+    sid = ctx.get("radio")
+    if not sid:
+        return [("off", "라디오 꺼짐")]
+    name = rs.STATIONS[sid]["btn"]
+    return [("%d" % d, "%s %+d dB%s" % (name, d, " (자동만)" if d == 0 else "")) for d in range(rg.USER_MIN, rg.USER_MAX + 1)]
+
+
 ONOFF_AUTO = [("auto", "자동"), ("on", "켜기"), ("off", "끄기")]
 KR = {"auto": "자동", "on": "켜", "off": "꺼"}
 
 ITEMS = [
+    {"id": "timer", "label": "타이머",                 # 사용자 11-29: 대시보드 보다가 일어나 설거지(맨 앞 = 확인 누르면 바로)
+     "options": _timer_options,
+     "current": lambda ctx: "run" if _timer_running(ctx) else None,
+     "cmd": lambda v, ctx: "타이머 끔" if v == "off" else (None if v == "run" else "타이머 %s 설거지" % v)},
     {"id": "temp", "label": "목표 온도",
      "number": {"min": 15.0, "max": 27.0, "step": 0.5, "fmt": "%.1f°C", "start": 21.0},   # start = 지금 값 모를 때 첫 ▲▼
      "current": _temp_cur, "cmd": _temp_cmd},
@@ -68,6 +98,10 @@ ITEMS = [
      "options": lambda ctx: [(k, "%d. %s" % (i + 1, rs.STATIONS[k]["name"])) for i, k in enumerate(rs.ORDER)] + [("off", "끄기")],
      "current": lambda ctx: ctx.get("radio") or "off",
      "cmd": lambda v, ctx: "라디오 끔" if v == "off" else ("라디오 %d" % (rs.ORDER.index(v) + 1) if v in rs.STATIONS else None)},
+    {"id": "radio_vol", "label": "라디오 음량",          # 지금 방송만, 방송마다 저장(radio_gain.py, 사용자 11-29)
+     "options": _radio_vol_options,
+     "current": lambda ctx: ("%d" % rg.user_db(ctx["radio"])) if ctx.get("radio") else "off",
+     "cmd": lambda v, ctx: ("라디오 음량 %s" % v) if ctx.get("radio") and v != "off" else None},
     {"id": "screen", "label": "TV 화면",
      "options": lambda ctx: [("dash", "난방 대시보드"), ("clock", "시계"), ("clock_beta", "시계 베타")],
      "current": lambda ctx: "dash",                   # 이 메뉴는 대시보드에서만 열린다

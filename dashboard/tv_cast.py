@@ -6,7 +6,7 @@
   tv_cast.py --list   # 찾은 캐스트 기기 목록
   tv_cast.py --clock [beta] [--chime 10|30|60|off]  # 사용자 시계 페이지(…gitlab.io/ 또는 /beta/), 시보 간격 지정
   tv_cast.py --radio on|off|목록|다음|이전|<번호·방송>  # 라디오 켜기(대시보드가 안 떠 있으면 띄움)/끄기/목록/고르기
-                                        #   방송: radio_stations.py(클래식 1~4, 뉴스 5~8) — 30초 안에 반영
+                                        #   방송: radio_stations.py(클래식 1~4, 뉴스 5~9, 경제 10~11, 아시아 12~13) — 3초 안에 반영
 띄우면 tv_dash_wanted 를 만들어 tv_keep.py(cron)가 화면보호기로 넘어갈 때 다시 띄우게 하고, --stop이면 지운다.
 --stop은 화면만 닫고 라디오 켜짐 상태는 남긴다(다시 띄우면 마지막 방송이 이어서). 소리를 끄려면 --radio off.
 
