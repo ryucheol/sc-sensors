@@ -9,7 +9,10 @@
   - 표시 파일 tv_dash_wanted(tv_cast.py가 캐스트하면 만들고 --stop이면 지움)가 없으면 아무것도 안 한다.
   - 맨 앞 화면이 캐스트(mediashell)면: 화면에 아무 변화 없는 키(왼쪽 Shift)를 보내 '사용자 있음' 시간을 새로 고친다
     → 10분 타이머가 다시 시작돼 화면보호기가 안 뜬다. 이미 화면보호기(Dreaming)면 같은 키로 깨운다.
-  - 맨 앞이 다른 앱(유튜브·홈·설정 등)이면 사람이 다른 걸 하는 것 → 표시 파일을 지우고 손 뗀다.
+  - 맨 앞이 다른 앱(유튜브·홈·설정 등)이면 사람이 다른 걸 하는 것 → '쉼'(tv_keep_paused)으로 두고 손 뗀다
+    (화면보호기가 떠도 깨우지 않음). 뒤로 가기로 대시보드에 돌아오면 다시 지킨다 — 예전엔 표시 파일을 지워서
+    유튜브 보고 돌아온 뒤 화면보호기가 떴다(11-29 19:30 유튜브 → 21:0x 화면보호기).
+  - 화면보호기(Dreaming, 맨 앞 dreamx)인데 '쉼'이 아니면 키로 깨운다(밑에 대시보드가 있음).
   - TV가 꺼져 있으면(Asleep) 넘어간다.
   - adb가 안 되면(설치 안 됨·TV 디버깅 꺼짐) 예전 방식: 캐스트 앱이 화면보호기 앱이면 다시 캐스트.
 cron 3분마다(~/cast-venv/bin/python). 기록: tv_keep.log
@@ -20,6 +23,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 WANT = os.path.join(BASE, "tv_dash_wanted")
+PAUSED = os.path.join(BASE, "tv_keep_paused")
+DREAM_PKGS = ("com.google.android.apps.tv.dreamx",)
 LOG = os.path.join(BASE, "tv_keep.log")
 TV = os.environ.get("TV_ADB", "10.42.0.14:5555")
 CAST_PKG = "com.google.android.apps.mediashell"
@@ -70,13 +75,15 @@ def parse_state(out):
     return pkg, wake
 
 
-def decide(pkg, wake):
-    """(순수) → 'skip'(꺼짐) | 'poke'(키 보내기) | 'release'(손 떼기)."""
-    if wake in ("Asleep", "Dozing") or not pkg:      # 맨 앞 앱을 못 읽었으면(전환 중 등) 이번엔 넘어감 — 지키기 해제 안 함
+def decide(pkg, wake, paused=False):
+    """(순수) → 'skip'(넘어감) | 'poke'(키 보내기) | 'pause'(다른 앱 — 쉼)."""
+    if wake in ("Asleep", "Dozing") or not pkg:      # 맨 앞 앱을 못 읽었으면(전환 중 등) 이번엔 넘어감
         return "skip"
     if pkg == CAST_PKG:
         return "poke"
-    return "release"
+    if wake == "Dreaming" or pkg in DREAM_PKGS:      # 화면보호기: 대시보드 위에 덮였으면 깨움
+        return "skip" if paused else "poke"
+    return "pause"
 
 
 def classify(app_id, name):
@@ -96,12 +103,20 @@ def release(why):
 
 def main_adb(state):
     pkg, wake = state
-    act = decide(pkg, wake)
+    paused = os.path.exists(PAUSED)
+    act = decide(pkg, wake, paused)
     if act == "skip":
         return 0
-    if act == "release":
-        release("맨 앞 %s (%s)" % (pkg, wake))
+    if act == "pause":
+        if not paused:
+            log("맨 앞 %s (%s) → 쉼(대시보드로 돌아오면 다시 지킴)" % (pkg, wake))
+            try: open(PAUSED, "w").write(pkg + "\n")
+            except OSError: pass
         return 0
+    if paused and pkg == CAST_PKG:
+        log("대시보드로 돌아옴 → 다시 지킴")
+        try: os.remove(PAUSED)
+        except OSError: pass
     rc, out = adb("shell", "input", "keyevent", POKE_KEY)
     if wake == "Dreaming":
         log("화면보호기 중 → 키로 깨움 (rc %s)" % rc)

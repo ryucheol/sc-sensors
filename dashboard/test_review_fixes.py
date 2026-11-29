@@ -28,7 +28,11 @@ class Keep(unittest.TestCase):
     def test_unknown_foreground_is_skip(self):
         self.assertEqual(tk.decide(None, "Awake"), "skip")
         self.assertEqual(tk.decide(tk.CAST_PKG, "Awake"), "poke")
-        self.assertEqual(tk.decide("com.google.android.youtube.tv", "Awake"), "release")
+        self.assertEqual(tk.decide("com.google.android.youtube.tv", "Awake"), "pause")
+        dream = "com.google.android.apps.tv.dreamx"
+        self.assertEqual(tk.decide(dream, "Dreaming"), "poke")                 # 대시보드 위 화면보호기 → 깨움
+        self.assertEqual(tk.decide(dream, "Dreaming", paused=True), "skip")    # 유튜브 등 보던 중이면 그대로
+        self.assertEqual(tk.decide(tk.CAST_PKG, "Awake", paused=True), "poke") # 돌아오면 다시 지킴
 
 
 class Cast(unittest.TestCase):

@@ -128,6 +128,8 @@ def want(on, page=""):
             os.remove(WANT)
     except OSError:
         pass
+    try: os.remove(os.path.join(os.path.dirname(WANT), "tv_keep_paused"))   # 새로 띄우거나 닫으면 '쉼'도 풂
+    except OSError: pass
 
 
 def wanted_page():
