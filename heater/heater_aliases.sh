@@ -23,6 +23,7 @@ _tv_cast() {
   case "${1:-}" in
     끔|꺼|끄기|off|stop|닫기|중지) ~/cast-venv/bin/python ~/smart-cabin/dashboard/tv_cast.py --stop ;;
     목록|list) ~/cast-venv/bin/python ~/smart-cabin/dashboard/tv_cast.py --list ;;
+    시계|clock) ~/cast-venv/bin/python ~/smart-cabin/dashboard/tv_cast.py --clock ${2:+beta} ;;
     라디오|radio) ~/cast-venv/bin/python ~/smart-cabin/dashboard/tv_cast.py --radio "${2:-on}" ;;
     *) ~/cast-venv/bin/python ~/smart-cabin/dashboard/tv_cast.py ;;
   esac

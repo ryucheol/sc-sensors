@@ -5,6 +5,10 @@
 - 클래식: 곡 정보(ICY StreamTitle)를 주는 곳은 WQXR·Venice Classic·Radio Classique. KBS 클래식 FM은 곡 정보가 없어
   편성표의 프로그램 이름만. Radio Swiss Classic·Klassik Radio는 ICY에 방송 이름만 실려 뺐다. BBC Radio 3는 국내 접속 불가.
 - 뉴스·시사: KBS 1라디오(API, 192kbps)·MBC 표준FM(API, 64kbps)·YTN·CBS 표준FM(고정 주소) 재생 확인.
+  경제: Bloomberg = WBBR 1130 streamtheworld 직접 노드(주소 찾는 API playerservices는 이 회선에서 접속 불가 →
+        노드 주소를 적고 예비 주소 alt로 다른 노드·Bloomberg 960(iHeart, 주말·밤엔 다른 프로그램)),
+        CNBC International(TuneIn MP3 128kbps).
+  미국: WNYC-FM(NPR, MP3 96kbps, ICY에 프로그램 이름) 추가. NPR 프로그램 스트림은 제목 없음, 1010 WINS는 접속 불가.
   SBS 러브FM은 주소는 받지만 ffprobe 재생 실패(추가 조건 추정) → 뺌.
 종류(kind): kbs = KBS API로 서명 주소(code=채널), mbc = MBC API(ch), hls = 고정 HLS 주소, icy = Icecast MP3(곡 정보).
 """
@@ -31,10 +35,21 @@ STATIONS = {   # 넣은 순서 = 번호(1부터)
     "cbs":       {"name": "CBS 표준FM", "group": "뉴스", "kind": "hls", "fmt": "aac", "btn": "CBS표준",
                   "url": "https://m-aac.cbs.co.kr/mweb_cbs981/_definst_/cbs981.stream/playlist.m3u8",
                   "note": "시사·교양 · 약 45MB/시간"},
+    "wnyc":      {"name": "WNYC 뉴욕 (NPR)", "group": "뉴스", "kind": "icy", "fmt": "mp3", "btn": "WNYC",
+                  "url": "https://fm939.wnyc.org/wnycfm",
+                  "note": "미국 공영 NPR 뉴스·시사(Morning Edition 등), 영어 · 프로그램 이름 · 약 43MB/시간"},
+    "bloomberg": {"name": "Bloomberg Radio", "group": "경제", "kind": "icy", "fmt": "aac", "btn": "Bloomberg",
+                  "url": "http://29318.live.streamtheworld.com:3690/WBBRAMAAC_SC",
+                  "alt": ["http://18003.live.streamtheworld.com:3690/WBBRNYAAC_SC",
+                          "https://stream.revma.ihrhls.com/zc301"],
+                  "note": "WBBR 1130 뉴욕, 미국 경제·증권 시황(장중 실시간), 영어 · 약 15MB/시간(HE-AAC 32kbps)"},
+    "cnbc":      {"name": "CNBC International", "group": "경제", "kind": "icy", "fmt": "mp3", "btn": "CNBC",
+                  "url": "https://tunein.cdnstream1.com/6288_128.mp3",
+                  "note": "CNBC 경제 뉴스·시장(TV 오디오), 영어 · 약 58MB/시간"},
 }
 DEFAULT = "kbs"
 ORDER = list(STATIONS)
-ICON = {"클래식": "🎻", "뉴스": "📻"}
+ICON = {"클래식": "🎻", "뉴스": "📻", "경제": "📈"}
 
 ALIASES = {
     "kbs": "kbs", "케이비에스": "kbs", "클래식fm": "kbs", "1fm": "kbs", "kbs클래식": "kbs",
@@ -45,6 +60,9 @@ ALIASES = {
     "mbc": "mbc", "엠비씨": "mbc", "mbc표준": "mbc", "표준fm": "mbc",
     "ytn": "ytn", "와이티엔": "ytn",
     "cbs": "cbs", "씨비에스": "cbs", "cbs표준": "cbs",
+    "wnyc": "wnyc", "npr": "wnyc", "미국뉴스": "wnyc", "엔피알": "wnyc",
+    "bloomberg": "bloomberg", "블룸버그": "bloomberg", "증권": "bloomberg", "시황": "bloomberg",
+    "cnbc": "cnbc", "씨엔비씨": "cnbc", "경제": "cnbc",
 }
 
 
@@ -109,4 +127,5 @@ def icy_title(meta):
     k = t.rfind(" {")                       # Venice: 끝의 '{+info: ...}' 안내 떼기
     if k > 0 and t.endswith("}"):
         t = t[:k].strip()
+    t = t.rstrip("-").strip()               # WNYC: 프로그램 이름 끝에 붙는 하이픈 떼기
     return t or None

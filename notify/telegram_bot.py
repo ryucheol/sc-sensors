@@ -34,11 +34,11 @@ ALWAYS_OK = ("상태", "경보", "도움", "현황", "센서")                  
 
 SLASH = {"start": "도움", "help": "도움", "status": "상태", "heat": "난방", "frost": "동파", "sleep": "취침",
          "arrive": "도착", "check": "점검", "weather": "기상", "alarms": "경보", "alarm": "경보",
-         "fan": "선풍기", "share": "공유", "sensors": "센서", "aux": "보조", "wake": "아침", "chime": "시보", "light": "다락등", "lights": "불", "tv": "TV", "radio": "라디오"}
+         "fan": "선풍기", "share": "공유", "sensors": "센서", "aux": "보조", "wake": "아침", "chime": "시보", "light": "다락등", "lights": "불", "tv": "TV", "radio": "라디오", "clock": "시계"}
 WORDS = {"도움": "도움", "도움말": "도움", "help": "도움", "?": "도움", "경보": "경보", "알람": "경보", "tv": "TV", "티비": "TV", "radio": "라디오"}
 BOT_COMMANDS = [("status", "지금 상태"), ("sensors", "센서 온도·습도"), ("alarms", "켜진 경보"), ("heat", "난방 [ON] [OFF]"),
                 ("frost", "동파 [ON]"), ("sleep", "취침 [ON]"), ("arrive", "도착 HH:MM [내일] / 도착 취소"),
-                ("fan", "선풍기 켜|꺼|자동"), ("aux", "보조히터 켜|꺼|자동"), ("wake", "아침 난방 예약 06:00 [온도] / 끔"), ("share", "공유 [1시간] [100MB] / 끔 / 상태"), ("chime", "시보 켜|끔"), ("light", "다락등 켜|꺼"), ("lights", "불 켜|꺼 <등|1층|전체> / 불 상태"), ("tv", "TV 대시보드 켜|끔"), ("radio", "TV 라디오: 방송 버튼판·목록·끔"),
+                ("fan", "선풍기 켜|꺼|자동"), ("aux", "보조히터 켜|꺼|자동"), ("wake", "아침 난방 예약 06:00 [온도] / 끔"), ("share", "공유 [1시간] [100MB] / 끔 / 상태"), ("chime", "시보 켜|끔"), ("light", "다락등 켜|꺼"), ("lights", "불 켜|꺼 <등|1층|전체> / 불 상태"), ("tv", "TV 대시보드 켜|끔"), ("radio", "TV 라디오: 방송 버튼판·목록·끔"), ("clock", "TV 시계 [베타] [60|30|10|끔 = 시보 간격]"),
                 ("check", "히터 점검"), ("weather", "기상청 → 시트 갱신"), ("help", "도움말")]
 
 HELP = """🏠 동지집 봇 명령 (Pi 터미널에서도 같음. 시트 '명령' 탭은 캘린더 도착 중계만)
@@ -61,12 +61,14 @@ HELP = """🏠 동지집 봇 명령 (Pi 터미널에서도 같음. 시트 '명�
   불 기록 <등> — 리모컨 켜기→끄기 버튼을 눌러 코드 저장 · 불 학습 <등> — 수신기 학습 버튼 3번 직후 보내기
 • TV / TV 끔 — 거실 TV(구글 TV)에 난방 대시보드 캐스트 / 닫기 (TV가 꺼져 있으면 실패)
 • TV 라디오 / TV 라디오 끔 — 대시보드에 클래식 라디오 소리 함께(시간당 60~85MB)
+• 시계 / 시계 베타 — TV에 내 시계(clock-cdafab.gitlab.io, /beta/) 띄우기 (대시보드로 돌아가려면 TV)
+• 시계 60|30|10|끔 (= /clock 10, 시계 시보 30, 시계 베타 60) — 시계를 그 시보 간격으로 다시 띄움
 • 라디오 — 방송 버튼판 열기(누르면 바로 바뀜) / 라디오 목록 / 라디오 3 / 라디오 YTN / 라디오 다음 / 라디오 끔
   (클래식 1~4: KBS·WQXR·Venice·Classique, 뉴스 5~8: KBS1라디오·MBC표준·YTN·CBS표준)
 • 시보 / 시보 켜 / 시보 끔 — Home Mini 시각·실내온도 안내(난방 모드 07~22시 정각·30분)
 • 조리 / 환기 — 열모델 학습에서 뺄 구간 기록(기본 조리 60분·환기 20분)
   예: 조리 40분 / 조리 끝 / 환기 12:30~12:50(지난 구간) / 조리 목록
-/로 시작해도 됩니다: /status /sensors /heat 25 /arrive 16:00 /fan /aux /wake /share /chime /light /lights /tv /radio"""
+/로 시작해도 됩니다: /status /sensors /heat 25 /arrive 16:00 /fan /aux /wake /share /chime /light /lights /tv /radio /clock"""
 
 
 def log(msg):
@@ -136,6 +138,15 @@ TV_OFF = ("끔", "꺼", "끄기", "off", "닫기", "중지")
 def tv_args(cmd):
     """'TV' / 'TV 켜' → [] (띄우기), 'TV 끔' → ['--stop'] (순수)."""
     rest = cmd.split(" ", 1)[1].strip().lower() if " " in cmd else ""
+    if rest.startswith("시계") or rest.startswith("clock"):
+        toks = rest.split()[1:]
+        args = ["--clock"] + (["beta"] if any(t in ("베타", "beta", "b") for t in toks) else [])
+        for t in toks:                                   # '시계 30', '/clock 10', '시계 시보 끔', '시계 베타 60'
+            v = "off" if t in TV_OFF else t.rstrip("분m")
+            if v in ("10", "30", "60", "off"):
+                args += ["--chime", v]
+                break
+        return args
     if rest.startswith("라디오") or rest.startswith("radio"):
         sub = rest.split(" ", 1)[1].strip() if " " in rest else ""
         first = sub.split(" ", 1)[0] if sub else ""
@@ -183,7 +194,7 @@ def execute(cmd):
     if verb == "경보": return alarms_text()
     if verb == "⌨":                                 # 라디오 버튼판 닫기
         return with_markup("버튼을 닫았습니다. 다시 열려면 '라디오'", {"remove_keyboard": True})
-    if verb == "라디오":                             # 버튼 글자 '라디오 3 Venice' 등 → 'TV 라디오 …'
+    if verb in ("라디오", "시계"):                   # '라디오 3 Venice', '시계 베타' → 'TV 라디오 …', 'TV 시계 …'
         cmd = "TV " + cmd; verb = "TV"
     if verb.upper() == "TV":
         out = tv_cast(cmd)

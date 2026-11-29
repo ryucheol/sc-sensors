@@ -9,7 +9,7 @@ TV 브라우저에서 http://10.42.0.1:8080 을 열면 히터·온도·예보를
                 ffmpeg로 형식만 바꿔(-c:a copy, 재압축 없음) ADTS AAC로 흘려보낸다(약 190kbps ≈ 시간당 85MB).
                 동시에 3개까지, 라디오를 끄거나 방송을 바꾸면 2초 안에 끊는다.
 """
-import ipaddress, json, os, subprocess, sys, threading, time, urllib.request
+import ipaddress, json, os, select, subprocess, sys, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # ~/smart-cabin
@@ -256,6 +256,9 @@ class H(BaseHTTPRequestHandler):
                     return self._send(200, f.read(), "text/html; charset=utf-8")
             except Exception as e:
                 return self._send(500, "tv.html: %s" % e, "text/plain; charset=utf-8")
+        if path == "/api/radio":       # 페이지가 3초마다 묻는 가벼운 상태(방송 id만, 바깥 통신 없음)
+            sid = radio_station()
+            return self._send(200, json.dumps({"radio": bool(sid), "radio_st": sid}), "application/json")
         if path == "/radio.aac":
             return self._radio()
         if path == "/api/beacon":      # 화면 진단(크기·넘침) 기록 — 최근 50줄만
@@ -299,18 +302,30 @@ class H(BaseHTTPRequestHandler):
         p = None
         try:
             try:
-                url = stream_url(st)
+                urls = [stream_url(st)] + list(st.get("alt") or [])
             except Exception as e:
                 return self._send(502, "%s: %s" % (st["name"], e), "text/plain; charset=utf-8")
             fmt = "adts" if st["fmt"] == "aac" else "mp3"
-            p = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-reconnect", "1", "-reconnect_streamed", "1",
-                                  "-reconnect_delay_max", "5", "-i", url, "-vn", "-c:a", "copy", "-f", fmt, "-"],
-                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            first = b""
+            for url in urls:                         # 10초 안에 소리가 안 오면 예비 주소로
+                p = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-reconnect", "1", "-reconnect_streamed", "1",
+                                      "-reconnect_delay_max", "5", "-i", url, "-vn", "-c:a", "copy", "-f", fmt, "-"],
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                if select.select([p.stdout], [], [], 10)[0]:
+                    first = p.stdout.read(4096)
+                if first:
+                    break
+                try: p.kill(); p.wait(timeout=5)
+                except Exception: pass
+                p = None
+            if not first:
+                return self._send(502, "%s: 소리 없음" % st["name"], "text/plain; charset=utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "audio/aac" if fmt == "adts" else "audio/mpeg")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             chk = time.time()
+            self.wfile.write(first)
             while True:
                 b = p.stdout.read(4096)
                 if not b:

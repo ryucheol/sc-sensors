@@ -157,5 +157,17 @@ class RadioCommand(unittest.TestCase):
         self.assertIn("라디오 3 Venice", texts); self.assertIn("라디오 끔", texts)
 
 
+class ClockCommand(unittest.TestCase):
+    def test_args(self):
+        self.assertEqual(bot.tv_args("TV 시계"), ["--clock"])
+        self.assertEqual(bot.tv_args("TV 시계 베타"), ["--clock", "beta"])
+        self.assertEqual(bot.tv_args("TV 시계 시보 30"), ["--clock", "--chime", "30"])
+        self.assertEqual(bot.tv_args("TV 시계 베타 시보 끔"), ["--clock", "beta", "--chime", "off"])
+        self.assertEqual(bot.tv_args("TV 시계 시보 15"), ["--clock"])      # 없는 간격은 무시
+        self.assertEqual(bot.tv_args("TV " + bot.normalize("/clock 10")), ["--clock", "--chime", "10"])
+        self.assertEqual(bot.tv_args("TV 시계 베타 60분"), ["--clock", "beta", "--chime", "60"])
+        self.assertEqual(bot.tv_args("TV 시계 끔"), ["--clock", "--chime", "off"])
+
+
 if __name__ == "__main__":
     unittest.main()

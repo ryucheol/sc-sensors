@@ -4,6 +4,7 @@
   tv_cast.py          # 대시보드 띄우기(DashCast)
   tv_cast.py --stop   # 대시보드 닫기
   tv_cast.py --list   # 찾은 캐스트 기기 목록
+  tv_cast.py --clock [beta] [--chime 10|30|60|off]  # 사용자 시계 페이지(…gitlab.io/ 또는 /beta/), 시보 간격 지정
   tv_cast.py --radio on|off|목록|다음|이전|<번호·방송>  # 라디오 켜기(대시보드가 안 떠 있으면 띄움)/끄기/목록/고르기
                                         #   방송: radio_stations.py(클래식 1~4, 뉴스 5~8) — 30초 안에 반영
 띄우면 tv_dash_wanted 를 만들어 tv_keep.py(cron)가 화면보호기로 넘어갈 때 다시 띄우게 하고, --stop이면 지운다.
@@ -17,6 +18,8 @@ import pychromecast
 from pychromecast.controllers.dashcast import DashCastController
 
 URL = os.environ.get("TV_DASH_URL", "http://10.42.0.1:8080/")
+PAGES = {"clock": ("시계", "https://clock-cdafab.gitlab.io/"),          # 사용자가 만든 시계(11-29)
+         "clock_beta": ("시계 베타", "https://clock-cdafab.gitlab.io/beta/")}
 NAME = os.environ.get("TV_CAST_NAME", "TCL").lower()
 
 
@@ -130,8 +133,21 @@ def run(tv, allc, argv=None):
     # DashCast가 이미 떠 있으면 새 URL을 무시하는 일이 있어(11-28) 먼저 닫고 새로 띄운다
     if tv.status and tv.status.app_id == "84912283":
         tv.quit_app(); time.sleep(3)
-    want(True)
+    want(True)                                   # 시계도 화면보호기 막기(tv_keep)는 같이
     d = DashCastController(); tv.register_handler(d)
+    if "--clock" in argv:                        # 바깥 페이지: 비콘이 없으니 4초 뒤 한 번 더 보내 'Waiting for address' 방지
+        i = argv.index("--clock")
+        key = "clock_beta" if len(argv) > i + 1 and argv[i + 1] in ("beta", "베타") else "clock"
+        name, url = PAGES[key]
+        if "--chime" in argv:                    # 시계 v1.14.45: ?chime=10|30|60|off 를 읽어 저장
+            v = argv[argv.index("--chime") + 1] if len(argv) > argv.index("--chime") + 1 else ""
+            if v in ("10", "30", "60", "off"):
+                url += "?chime=" + v
+                name += " · 시보 " + ("끔" if v == "off" else v + "분")
+        d.load_url(url, force=True, reload_seconds=0); time.sleep(4)
+        d.load_url(url, force=True, reload_seconds=0); time.sleep(3)
+        print("캐스트: %s %s → %s" % (name, url, tv.cast_info.friendly_name))
+        return 0
     # 다시 띄운 직후 보낸 주소를 놓치면 TV에 "Waiting for address"만 남는다(11-28) →
     # 페이지가 열리면 보내는 비콘(/api/beacon, 로드 1.5초 뒤)이 안 오면 주소를 한 번 더 보낸다
     for k in range(3):

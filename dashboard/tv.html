@@ -144,32 +144,32 @@ function temp(id, s, now) {
 function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
 // KBS 클래식 FM(Pi 중계 /radio.aac): 상태의 radio가 켜지면 틀고, 꺼지면 멈추고 연결을 끊는다(데이터 절약).
 var radioOn = false, radioRetry = 0, radioSt = null;
-function radioEl() {
-  var a = document.getElementById("radio");
-  if (!a) {
-    a = document.createElement("audio"); a.id = "radio"; a.preload = "none";
-    a.addEventListener("error", radioAgain); a.addEventListener("ended", radioAgain);
-    document.body.appendChild(a);
-  }
-  return a;
+function radioKill() {                       // 옛 재생기를 완전히 버림(버퍼·연결·이벤트까지)
+  var old = document.getElementById("radio");
+  if (old) { old.id = ""; old.onerror = old.onended = null; try { old.pause(); } catch (e) {}
+             old.removeAttribute("src"); try { old.load(); } catch (e) {} if (old.parentNode) old.parentNode.removeChild(old); }
 }
 function radioStart() {
-  var a = radioEl(); a.src = "/radio.aac?" + (radioSt || "") + "-" + Date.now();
+  clearTimeout(radioRetry); radioKill();
+  var a = document.createElement("audio"); a.id = "radio"; a.preload = "auto";
+  a.onerror = a.onended = function () { if (a.id === "radio") radioAgain(); };   // 지금 재생기의 사건만
+  a.src = "/radio.aac?" + (radioSt || "") + "-" + Date.now();
+  document.body.appendChild(a);
   try { var p = a.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
 }
-function radioAgain() { if (radioOn) { clearTimeout(radioRetry); radioRetry = setTimeout(radioStart, 8000); } }
+function radioAgain() { if (radioOn) { clearTimeout(radioRetry); radioRetry = setTimeout(radioStart, 5000); } }
 function radioSync(want, st) {
   var a = document.getElementById("radio");
   if (document.hidden) {                      // 다른 앱이 앞에 있음 → 소리 멈춤(돌아오면 이어서)
     radioSt = st; radioOn = !!want;
-    if (a && !a.paused) { a.pause(); a.removeAttribute("src"); a.load(); }
+    if (a) radioKill();
     return;
   }
   if (want && radioOn && st !== radioSt) { radioSt = st; radioStart(); return; }   // 방송 바뀜
   radioSt = st;
   if (want && !radioOn) { radioOn = true; radioStart(); }
   else if (want && a && a.paused) { radioStart(); }
-  else if (!want && radioOn) { radioOn = false; clearTimeout(radioRetry); if (a) { a.pause(); a.removeAttribute("src"); a.load(); } }
+  else if (!want && radioOn) { radioOn = false; clearTimeout(radioRetry); radioKill(); }
 }
 // 곡명이 칸보다 길면 흐르게: 내용이 바뀔 때만 다시 잰다(30초마다 새로고침해도 움직임이 끊기지 않게)
 var riHtml = null;
@@ -337,6 +337,18 @@ function drawChart(rows, now) {
   });
 }
 
+// 라디오 켜기·끄기·방송 바꾸기를 3초 안에 반영: 방송 id만 주는 가벼운 요청(농막 안, 수백 바이트)
+function radioPoll() {
+  var x = new XMLHttpRequest();
+  x.open("GET", "/api/radio?t=" + Date.now()); x.timeout = 5000;
+  x.onload = function () {
+    if (x.status !== 200) return;
+    try { var r = JSON.parse(x.responseText);
+          if (!!r.radio !== radioOn || (r.radio && r.radio_st !== radioSt)) { radioSync(!!r.radio, r.radio_st); load(); } } catch (e) {}
+  };
+  x.send();
+}
+setInterval(radioPoll, 3000);
 function load() {
   var x = new XMLHttpRequest();
   x.open("GET", "/api/status?vis=" + (document.hidden ? "hidden" : "visible") + "&t=" + Date.now());
