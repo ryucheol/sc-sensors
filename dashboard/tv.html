@@ -110,6 +110,36 @@
   #daily { margin-top: 1.2vw; font-size: 1.7vw; flex-wrap: wrap; row-gap: .4vw; border-top: 1px solid var(--line); padding-top: 1vw; color: var(--dim); display: flex; gap: 1.2vw; justify-content: space-around; }
   #daily span { white-space: nowrap; }
   #daily b { color: var(--fg); }
+
+  /* ── 휴대폰 세로 화면(사용자 11-29): 한 줄로 쌓고 스크롤, 글씨는 화면 폭 기준으로 크게. TV(가로)는 위 그대로 ── */
+  @media (orientation: portrait) and (max-width: 1000px) {
+    html, body { overflow: auto; height: auto; }
+    #wrap { position: static; display: flex; flex-direction: column; gap: 3vw; padding: 3vw; transform: none !important; }
+    .panel { border-radius: 3vw; padding: 3.5vw 4vw; }
+    .lbl { font-size: 3.4vw; }
+    header { flex-wrap: wrap; align-items: baseline; row-gap: 1vw; }
+    #clock { font-size: 12vw; } #date { font-size: 4vw; margin-left: 3vw; }
+    #timerTag { font-size: 4.4vw; margin-left: 3vw; }
+    #upd { font-size: 3vw; order: 2; margin-left: auto; }
+    #radioInfo { order: 3; flex: 1 0 100%; max-width: 100%; margin: 0; font-size: 3.8vw; }
+    #radioInfo .nx { font-size: 3vw; }
+    #temps { order: 1; } #heater { order: 2; } #schedP { order: 3; } #fcP { order: 4; } #chartP { order: 5; height: 75vw; }
+    .t .v { font-size: 11.5vw; } .t .v small { font-size: 4.4vw; } .t .s { font-size: 3.4vw; }
+    #air { font-size: 3.6vw; gap: 2vw 4vw; flex-wrap: wrap; padding-top: 2vw; } #air b { font-size: 4.6vw; }
+    #modeRow { gap: 3vw; } #lamp { width: 7vw; height: 7vw; }
+    #mode { font-size: 7.5vw; } #target { font-size: 3.8vw; } #heatTxt { font-size: 4.8vw; }
+    .row { font-size: 3.8vw; gap: 3vw; } .chip { padding: .5vw 2vw; border-radius: 1.5vw; } #note { font-size: 3.6vw; }
+    #sched { gap: 1.5vw; margin-top: 2vw; }
+    #sched .ev { font-size: 4.6vw; gap: 3vw; } #sched .tm { min-width: 12vw; } #sched .in { font-size: 3.3vw; }
+    #sched .empty { font-size: 3.8vw; }
+    #fc { gap: 1vw; margin-top: 2vw; } #fc .h { font-size: 3.6vw; } #fc .tt { font-size: 6.6vw; } #fc .sk { font-size: 3vw; }
+    #daily { font-size: 3.9vw; margin-top: 3vw; padding-top: 2.5vw; }
+    #legend { font-size: 3.2vw; gap: 3vw; flex-wrap: wrap; } #legend i { width: 4vw; height: 1vw; }
+    #chToast { font-size: 6vw; border-radius: 3vw; padding: 3vw 5vw; white-space: normal; width: 86vw; }
+    #chToast .sub { font-size: 3.4vw; }
+    #timerAlarm .big { font-size: 11vw; } #timerAlarm .sub { font-size: 4vw; }
+    #menuMsg { font-size: 4vw; max-width: 90vw; }
+  }
 </style>
 </head>
 <body>
@@ -224,6 +254,8 @@ function temp(id, s, now) {
 function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
 // KBS 클래식 FM(Pi 중계 /radio.aac): 상태의 radio가 켜지면 틀고, 꺼지면 멈추고 연결을 끊는다(데이터 절약).
 var radioOn = false, radioRetry = 0, radioSt = null, radioVol = 1;
+// 소리는 TV에서만(서버가 접속 주소로 radio_here를 알려 줌). 휴대폰·PC는 화면만 — 주소 뒤 ?radio=1 이면 소리도
+var RADIO_FORCE = /[?&]radio=1/.test(location.search), radioHere = RADIO_FORCE;
 function radioSetVol(v) {                    // 방송별 음량 맞추기(서버 radio_gain.py가 계산, 0.05~1)
   if (typeof v !== "number" || !(v > 0)) return;
   radioVol = Math.min(1, v); var a = document.getElementById("radio"); if (a) a.volume = radioVol;
@@ -237,13 +269,14 @@ function radioStart() {
   clearTimeout(radioRetry); radioKill();
   var a = document.createElement("audio"); a.id = "radio"; a.preload = "auto"; a.volume = radioVol;
   a.onerror = a.onended = function () { if (a.id === "radio") radioAgain(); };   // 지금 재생기의 사건만
-  a.src = "/radio.aac?" + (radioSt || "") + "-" + Date.now();
+  a.src = "/radio.aac?" + (radioSt || "") + "-" + Date.now() + (RADIO_FORCE ? "&radio=1" : "");
   document.body.appendChild(a);
   try { var p = a.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
 }
 function radioAgain() { if (radioOn) { clearTimeout(radioRetry); radioRetry = setTimeout(radioStart, 2000); } }   // 회선이 바뀌어 끊겨도 2초 뒤 다시
 function radioSync(want, st) {
   var a = document.getElementById("radio");
+  if (!radioHere) { radioSt = st; radioOn = false; if (a) radioKill(); return; }   // TV가 아니면 소리 없음(방송 이름만 표시)
   if (document.hidden) {                      // 다른 앱이 앞에 있음 → 소리 멈춤(돌아오면 이어서)
     radioSt = st; radioOn = !!want;
     if (a) radioKill();
@@ -279,6 +312,7 @@ document.addEventListener("visibilitychange", function () {
 });
 function render(d) {
   last = d;
+  radioHere = RADIO_FORCE || !!d.radio_here;
   if (d.radio) radioSetVol(d.radio_vol);
   timerSkew = d.now - Date.now() / 1000;                 // TV 시계가 어긋나도 Pi 시각 기준으로 셈
   timerSt = d.timer || null; if (timerSt && timerSt.due && timerDismissed === timerSt.due) timerSt = null;
@@ -379,6 +413,7 @@ function renderSched(c, now) {
 }
 setInterval(function () { if (last && last.calendar) renderSched(last.calendar, Math.round(Date.now() / 1000 + timerSkew)); }, 30000);
 
+var PORTRAIT = window.matchMedia("(orientation: portrait) and (max-width: 1000px)");
 function fitPanels() {
   ["temps", "heater", "schedP", "fcP"].forEach(function (id) {
     var p = $(id), inner = p.querySelector(".fit");
@@ -390,6 +425,7 @@ function fitPanels() {
       p.appendChild(inner);
     }
     inner.style.zoom = 1;
+    if (PORTRAIT.matches) return;                // 휴대폰 세로: 칸이 내용만큼 늘어나고 스크롤 → 줄이지 않음
     var cs = getComputedStyle(p), avail = p.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
     var need = inner.scrollHeight;
     if (need > avail + 1) inner.style.zoom = Math.max(0.6, avail / need);
@@ -495,7 +531,7 @@ function radioPoll() {
 setInterval(radioPoll, 3000);
 function load() {
   var x = new XMLHttpRequest();
-  x.open("GET", "/api/status?vis=" + (document.hidden ? "hidden" : "visible") + "&t=" + Date.now());
+  x.open("GET", "/api/status?vis=" + (document.hidden ? "hidden" : "visible") + "&t=" + Date.now() + (RADIO_FORCE ? "&radio=1" : ""));
   x.timeout = 15000;
   x.onload = function () { if (x.status === 200) { try { render(JSON.parse(x.responseText)); } catch (e) { $("upd").textContent = "표시 오류: " + e; } } };
   x.onerror = x.ontimeout = function () { $("upd").textContent = "⚠ Pi 연결 안 됨 — 다시 시도 중"; $("upd").classList.add("stale"); };

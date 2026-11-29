@@ -34,11 +34,11 @@ ALWAYS_OK = ("상태", "경보", "도움", "현황", "센서")                  
 
 SLASH = {"start": "도움", "help": "도움", "status": "상태", "heat": "난방", "frost": "동파", "sleep": "취침",
          "arrive": "도착", "check": "점검", "weather": "기상", "alarms": "경보", "alarm": "경보",
-         "fan": "선풍기", "share": "공유", "sensors": "센서", "aux": "보조", "wake": "아침", "chime": "시보", "light": "다락등", "lights": "불", "tv": "TV", "radio": "라디오", "clock": "시계", "timer": "타이머"}
+         "fan": "선풍기", "share": "공유", "sensors": "센서", "aux": "보조", "wake": "아침", "chime": "시보", "light": "다락등", "lights": "불", "tv": "TV", "radio": "라디오", "clock": "시계", "timer": "타이머", "dash": "대시보드"}
 WORDS = {"도움": "도움", "도움말": "도움", "help": "도움", "?": "도움", "경보": "경보", "알람": "경보", "tv": "TV", "티비": "TV", "radio": "라디오"}
 BOT_COMMANDS = [("status", "지금 상태"), ("sensors", "센서 온도·습도"), ("alarms", "켜진 경보"), ("heat", "난방 [ON] [OFF]"),
                 ("frost", "동파 [ON]"), ("sleep", "취침 [ON]"), ("arrive", "도착 HH:MM [내일] / 도착 취소"),
-                ("fan", "선풍기 켜|꺼|자동"), ("aux", "보조히터 켜|꺼|자동"), ("wake", "아침 난방 예약 06:00 [온도] / 끔"), ("share", "공유 [1시간] [100MB] / 끔 / 상태"), ("chime", "시보 켜|끔"), ("light", "다락등 켜|꺼"), ("lights", "불 켜|꺼 <등|1층|전체> / 불 상태"), ("tv", "TV 대시보드 켜|끔"), ("radio", "TV 라디오: 방송 버튼판·목록·끔"), ("clock", "TV 시계 [베타] [60|30|10|끔 = 시보 간격]"), ("timer", "타이머 20 [설거지] / 타이머 끔 — 시간 되면 Home Mini가 말함"),
+                ("fan", "선풍기 켜|꺼|자동"), ("aux", "보조히터 켜|꺼|자동"), ("wake", "아침 난방 예약 06:00 [온도] / 끔"), ("share", "공유 [1시간] [100MB] / 끔 / 상태"), ("chime", "시보 켜|끔"), ("light", "다락등 켜|꺼"), ("lights", "불 켜|꺼 <등|1층|전체> / 불 상태"), ("tv", "TV 대시보드 켜|끔"), ("radio", "TV 라디오: 방송 버튼판·목록·끔"), ("clock", "TV 시계 [베타] [60|30|10|끔 = 시보 간격]"), ("timer", "타이머 20 [설거지] / 타이머 끔 — 시간 되면 Home Mini가 말함"), ("dash", "대시보드 주소(휴대폰에서 누르면 열림)"),
                 ("check", "히터 점검"), ("weather", "기상청 → 시트 갱신"), ("help", "도움말")]
 
 HELP = """🏠 동지집 봇 명령 (Pi 터미널에서도 같음. 시트 '명령' 탭은 캘린더 도착 중계만)
@@ -67,12 +67,13 @@ HELP = """🏠 동지집 봇 명령 (Pi 터미널에서도 같음. 시트 '명�
 • 라디오 — 방송 버튼판 열기(누르면 바로 바뀜) / 라디오 목록 / 라디오 3 / 라디오 YTN / 라디오 다음 / 라디오 끔
   (클래식 1~4: KBS·WQXR·Venice·Classique, 한국 뉴스 5~8: KBS1라디오·MBC표준·YTN·CBS표준,
    해외 뉴스 9~11: WNYC·NHK 일본어·中国之声 중국어, 경제 12~13: Bloomberg·CNBC)
+• 대시보드 (= /dash) — 휴대폰에서 누르면 열리는 대시보드 주소(Tailscale 켜 둘 것, 라디오 소리는 TV에서만)
 • 라디오 음량 / 라디오 음량 크게|작게|3 — 지금 방송의 음량 보정(dB, 방송마다 저장. 리모컨 메뉴 '라디오 음량'도)
 • 타이머 20 설거지 / 타이머 / 타이머 끔 — N분 뒤 Home Mini "일어나서 설거지 하세요" + TV 알림(리모컨 메뉴 '타이머'도)
 • 시보 / 시보 켜 / 시보 끔 — Home Mini 시각·실내온도 안내(난방 모드 07~22시 정각·30분)
 • 조리 / 환기 — 열모델 학습에서 뺄 구간 기록(기본 조리 60분·환기 20분)
   예: 조리 40분 / 조리 끝 / 환기 12:30~12:50(지난 구간) / 조리 목록
-/로 시작해도 됩니다: /status /sensors /heat 25 /arrive 16:00 /fan /aux /wake /share /chime /light /lights /tv /radio /clock /timer"""
+/로 시작해도 됩니다: /status /sensors /heat 25 /arrive 16:00 /fan /aux /wake /share /chime /light /lights /tv /radio /clock /timer /dash"""
 
 
 def log(msg):
@@ -134,6 +135,7 @@ def load_scp():
     return scp
 
 
+DASH_URLS = ("http://pi.tail7f038b.ts.net:8080/", "http://100.119.0.27:8080/")   # Tailscale 이름 · IP
 CAST_PY = os.path.expanduser("~/cast-venv/bin/python")
 TV_CAST = os.path.join(REPO, "dashboard", "tv_cast.py")
 TV_OFF = ("끔", "꺼", "끄기", "off", "닫기", "중지")
@@ -251,6 +253,11 @@ def execute(cmd):
     if verb == "경보": return alarms_text()
     if verb == "⌨":                                 # 라디오 버튼판 닫기
         return with_markup("버튼을 닫았습니다. 다시 열려면 '라디오'", {"remove_keyboard": True})
+    if verb in ("대시보드", "화면"):                  # 휴대폰(Tailscale)에서 누르면 열리는 대시보드 주소(사용자 11-29)
+        return with_markup("📊 대시보드 — Tailscale이 켜진 휴대폰·PC에서 열림(화면만, 라디오 소리는 TV에서만)\n"
+                           + DASH_URLS[0] + "\n" + DASH_URLS[1],
+                           {"inline_keyboard": [[{"text": "📊 대시보드 열기", "url": DASH_URLS[0]}],
+                                                [{"text": "IP 주소로 열기", "url": DASH_URLS[1]}]]})
     if verb == "타이머":                             # '타이머 20 설거지' / '타이머' / '타이머 끔' (notify/timer.py)
         import timer
         return timer.command(cmd)

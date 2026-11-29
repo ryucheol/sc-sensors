@@ -22,6 +22,13 @@ ALLOW = [ipaddress.ip_network(n) for n in ("10.42.0.0/24", "100.64.0.0/10", "127
 SERIES_H = 24          # 그래프 시간
 SERIES_STEP_MIN = 5    # 그래프 간격
 RADIO_FLAG = os.path.join(BASE, "tv_radio_on")   # 내용 첫 줄 = 방송 id(radio_stations.py)
+# 라디오 소리는 TV에서만(사용자 11-29: 휴대폰·PC로 대시보드를 열면 화면만). TV는 고정 IP. 주소 뒤 ?radio=1 이면 다른 기기도 재생.
+RADIO_IPS = set(os.environ.get("TV_RADIO_IPS", "10.42.0.14").split(","))
+
+
+def radio_here(ip, query=""):
+    """(순수) 이 접속 기기에서 라디오 소리를 낼까."""
+    return ip in RADIO_IPS or "radio=1" in (query or "")
 sys.path.insert(0, HERE)
 import radio_stations as rs                        # noqa: E402
 import remote_menu as rm                           # noqa: E402
@@ -483,7 +490,8 @@ class H(BaseHTTPRequestHandler):
             except Exception:
                 pass
             try:
-                return self._send(200, json.dumps(status(), ensure_ascii=False), "application/json; charset=utf-8")
+                s = status(); s["radio_here"] = radio_here(self.client_address[0], q)
+                return self._send(200, json.dumps(s, ensure_ascii=False), "application/json; charset=utf-8")
             except Exception as e:
                 return self._send(500, json.dumps({"error": str(e)}), "application/json")
         return self._send(404, "not found", "text/plain; charset=utf-8")
@@ -492,6 +500,8 @@ class H(BaseHTTPRequestHandler):
         sid = radio_station()
         if not sid:
             return self._send(404, "radio off", "text/plain; charset=utf-8")
+        if not radio_here(self.client_address[0], self.path.split("?", 1)[1] if "?" in self.path else ""):
+            return self._send(403, "radio: TV only", "text/plain; charset=utf-8")   # 휴대폰·PC는 화면만(데이터·중계 자리 아낌)
         st = rs.STATIONS[sid]
         with _radio_lock:
             if _radio_n[0] >= RADIO_MAX:

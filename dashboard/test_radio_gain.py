@@ -47,5 +47,14 @@ class Menu(unittest.TestCase):
         self.assertIsNone(rm.command("timer", "run", ctx)[0])                              # 그대로 = 실행 없음
 
 
+class RadioHere(unittest.TestCase):
+    def test_tv_only(self):
+        import tv_dash as td
+        self.assertTrue(td.radio_here("10.42.0.14"))
+        self.assertFalse(td.radio_here("100.80.1.2"))                 # 휴대폰(Tailscale)
+        self.assertFalse(td.radio_here("10.42.0.85", "vis=visible"))
+        self.assertTrue(td.radio_here("100.80.1.2", "x-1&radio=1"))     # ?radio=1 로 강제
+
+
 if __name__ == "__main__":
     unittest.main()
