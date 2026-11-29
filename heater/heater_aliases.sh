@@ -18,11 +18,12 @@ alias heater-status='cat ~/smart-cabin/heater_status.json; echo'
 alias 센서='journalctl -fu farmhut-gateway -o cat'
 alias sensors='journalctl -fu farmhut-gateway -o cat'
 
-# TV 대시보드 캐스트(구글 TV "1층"): tv / tv 끔 / tv 목록, 또는 cast tv [끔]  (텔레그램 'TV'와 같은 스크립트)
+# TV 대시보드 캐스트(구글 TV "1층"): tv / tv 끔 / tv 목록 / tv 라디오 [끔], 또는 cast tv [끔]  (텔레그램 'TV'와 같은 스크립트)
 _tv_cast() {
   case "${1:-}" in
     끔|꺼|끄기|off|stop|닫기|중지) ~/cast-venv/bin/python ~/smart-cabin/dashboard/tv_cast.py --stop ;;
     목록|list) ~/cast-venv/bin/python ~/smart-cabin/dashboard/tv_cast.py --list ;;
+    라디오|radio) ~/cast-venv/bin/python ~/smart-cabin/dashboard/tv_cast.py --radio "${2:-on}" ;;
     *) ~/cast-venv/bin/python ~/smart-cabin/dashboard/tv_cast.py ;;
   esac
 }

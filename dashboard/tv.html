@@ -21,6 +21,8 @@
   #date { font-size: 1.6vw; color: var(--dim); margin-left: 1.2vw; }
   #upd { font-size: 1.2vw; color: var(--dim); text-align: right; }
   #upd.stale { color: var(--warn); }
+  #radioInfo { font-size: 1.5vw; color: #c9b6ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
+  #radioInfo .nx { color: var(--dim); font-size: 1.1vw; margin-left: 1vw; }
 
   /* 온도 */
   #temps { display: block; }
@@ -72,6 +74,7 @@
 <div id="wrap">
   <header>
     <div><span id="clock">--:--</span><span id="date"></span></div>
+    <div id="radioInfo"></div>
     <div id="upd">불러오는 중…</div>
   </header>
 
@@ -137,8 +140,35 @@ function temp(id, s, now) {
   el.querySelector(".s").textContent = "습도 " + Math.round(s.hum) + "%" + (age > 600 ? " · " + ago(age) : "");
 }
 
+function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+// KBS 클래식 FM(Pi 중계 /radio.aac): 상태의 radio가 켜지면 틀고, 꺼지면 멈추고 연결을 끊는다(데이터 절약).
+var radioOn = false, radioRetry = 0;
+function radioEl() {
+  var a = document.getElementById("radio");
+  if (!a) {
+    a = document.createElement("audio"); a.id = "radio"; a.preload = "none";
+    a.addEventListener("error", radioAgain); a.addEventListener("ended", radioAgain);
+    document.body.appendChild(a);
+  }
+  return a;
+}
+function radioStart() {
+  var a = radioEl(); a.src = "/radio.aac?" + Date.now();
+  try { var p = a.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+}
+function radioAgain() { if (radioOn) { clearTimeout(radioRetry); radioRetry = setTimeout(radioStart, 8000); } }
+function radioSync(want) {
+  var a = document.getElementById("radio");
+  if (want && !radioOn) { radioOn = true; radioStart(); }
+  else if (want && a && a.paused) { radioStart(); }
+  else if (!want && radioOn) { radioOn = false; clearTimeout(radioRetry); if (a) { a.pause(); a.removeAttribute("src"); a.load(); } }
+}
 function render(d) {
   last = d;
+  radioSync(!!d.radio);
+  var rp = d.radio_prog, ri = $("radioInfo");
+  ri.innerHTML = d.radio ? "🎻 KBS 클래식 FM" + (rp && rp.title ? " · " + esc(rp.title) + (rp.end ? " (~" + rp.end + ")" : "") +
+    (rp.next ? '<span class="nx">다음: ' + esc(rp.next) + "</span>" : "") : "") : "";
   var now = d.now, h = d.heater || {}, st = d.state || {}, s = d.sensors || {};
   temp("floor", s["내부1층"], now); temp("attic", s["다락"], now); temp("out", s["바깥외부"] || s["바닥외부"], now);
 
@@ -220,7 +250,8 @@ var beaconSent = 0;
 function beacon() {
   if (Date.now() - beaconSent < 600000) return; beaconSent = Date.now();
   var info = { w: innerWidth, h: innerHeight, dpr: window.devicePixelRatio, ua: navigator.userAgent.slice(0, 120),
-    doc: document.documentElement.scrollWidth + "x" + document.documentElement.scrollHeight, p: {} };
+    doc: document.documentElement.scrollWidth + "x" + document.documentElement.scrollHeight, p: {},
+    radio: (function (a) { return a ? (a.paused ? "paused" : "play") + "@" + Math.round(a.currentTime) + (a.error ? " err" + a.error.code : "") : "none"; })(document.getElementById("radio")) };
   ["temps", "heater", "chartP", "fcP"].forEach(function (id) {
     var p = $(id), f = p.querySelector(".fit") || p, r = p.getBoundingClientRect();
     info.p[id] = [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height), f.scrollWidth, f.scrollHeight, p.clientWidth, p.clientHeight, f.style.zoom || ""].join(",");

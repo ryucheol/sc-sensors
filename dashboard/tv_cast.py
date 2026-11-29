@@ -4,6 +4,8 @@
   tv_cast.py          # 대시보드 띄우기(DashCast)
   tv_cast.py --stop   # 대시보드 닫기
   tv_cast.py --list   # 찾은 캐스트 기기 목록
+  tv_cast.py --radio on|off  # KBS 클래식 FM 켜기(대시보드가 안 떠 있으면 띄움)/끄기 — 페이지가 30초 안에 반영
+띄우면 tv_dash_wanted 를 만들어 tv_keep.py(cron)가 화면보호기로 넘어갈 때 다시 띄우게 하고, --stop이면 지운다.
 
 TV 고르기(검색은 연결이 끝날 때까지 켜 둔다 — 먼저 끄면 연결 실패): 오디오 전용(Home Mini 등)은 제외하고, 이름·모델·제조사에 TV_CAST_NAME(기본 "TCL")이
 들어간 기기 → 없으면 첫 번째 영상 기기.
@@ -26,7 +28,30 @@ def find_tv(timeout=12):
     return (video[0] if video else None), cc, br
 
 
+RADIO = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tv_radio_on")
+
+
+def radio(on):
+    try:
+        if on:
+            open(RADIO, "w").write(time.strftime("%Y-%m-%d %H:%M:%S\n"))
+        elif os.path.exists(RADIO):
+            os.remove(RADIO)
+    except OSError:
+        pass
+
+
 def main():
+    if "--radio" in sys.argv:
+        i = sys.argv.index("--radio")
+        on = (sys.argv[i + 1] if len(sys.argv) > i + 1 else "on") not in ("off", "끔", "꺼", "끄기", "0")
+        radio(on)
+        if not on:
+            print("라디오 끔 (30초 안에 멈춤)"); return 0
+        if os.path.exists(WANT):
+            print("라디오 켬: KBS 클래식 FM (TV 화면이 30초 안에 틀기 시작)"); return 0
+        sys.argv = [a for a in sys.argv if a not in ("--radio", "on")]
+        print("라디오 켬: KBS 클래식 FM — 대시보드부터 띄움")
     tv, allc, br = find_tv()
     try:
         return run(tv, allc)
@@ -38,8 +63,23 @@ def main():
         br.stop_discovery()
 
 
-def run(tv, allc):
-    if "--list" in sys.argv:
+WANT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tv_dash_wanted")
+
+
+def want(on):
+    """대시보드 지키기 표시(tv_keep.py가 화면보호기면 다시 캐스트). 캐스트하면 켜고 닫으면 끔."""
+    try:
+        if on:
+            open(WANT, "w").write(time.strftime("%Y-%m-%d %H:%M:%S\n"))
+        elif os.path.exists(WANT):
+            os.remove(WANT)
+    except OSError:
+        pass
+
+
+def run(tv, allc, argv=None):
+    argv = sys.argv if argv is None else argv
+    if "--list" in argv:
         for c in allc:
             ci = c.cast_info
             print("%s | %s | %s | %s | %s" % (ci.friendly_name, ci.model_name, ci.manufacturer, ci.host, ci.cast_type))
@@ -47,11 +87,13 @@ def run(tv, allc):
     if not tv:
         print("TV를 찾지 못함(꺼져 있거나 네트워크 대기 꺼짐)"); return 2
     tv.wait(timeout=10)
-    if "--stop" in sys.argv:
+    if "--stop" in argv:
+        want(False); radio(False)
         tv.quit_app(); print("닫음: %s" % tv.cast_info.friendly_name); return 0
     # DashCast가 이미 떠 있으면 새 URL을 무시하는 일이 있어(11-28) 먼저 닫고 새로 띄운다
     if tv.status and tv.status.app_id == "84912283":
         tv.quit_app(); time.sleep(3)
+    want(True)
     d = DashCastController(); tv.register_handler(d)
     # 다시 띄운 직후 보낸 주소를 놓치면 TV에 "Waiting for address"만 남는다(11-28) →
     # 페이지가 열리면 보내는 비콘(/api/beacon, 로드 1.5초 뒤)이 안 오면 주소를 한 번 더 보낸다

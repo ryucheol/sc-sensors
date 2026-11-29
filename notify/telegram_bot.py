@@ -60,6 +60,7 @@ HELP = """🏠 동지집 봇 명령 (Pi 터미널에서도 같음. 시트 '명�
 • 불 / 불 켜 싱크대등 / 불 꺼 1층 / 불 꺼(전체) / 불 목록 — 433 MHz 전등 + 다락등. 동파(떠날 때)면 모두 끔
   불 기록 <등> — 리모컨 켜기→끄기 버튼을 눌러 코드 저장 · 불 학습 <등> — 수신기 학습 버튼 3번 직후 보내기
 • TV / TV 끔 — 거실 TV(구글 TV)에 난방 대시보드 캐스트 / 닫기 (TV가 꺼져 있으면 실패)
+• TV 라디오 / TV 라디오 끔 — 대시보드에 KBS 클래식 FM 소리 함께(시간당 약 85MB)
 • 시보 / 시보 켜 / 시보 끔 — Home Mini 시각·실내온도 안내(난방 모드 07~22시 정각·30분)
 • 조리 / 환기 — 열모델 학습에서 뺄 구간 기록(기본 조리 60분·환기 20분)
   예: 조리 40분 / 조리 끝 / 환기 12:30~12:50(지난 구간) / 조리 목록
@@ -133,6 +134,9 @@ TV_OFF = ("끔", "꺼", "끄기", "off", "닫기", "중지")
 def tv_args(cmd):
     """'TV' / 'TV 켜' → [] (띄우기), 'TV 끔' → ['--stop'] (순수)."""
     rest = cmd.split(" ", 1)[1].strip().lower() if " " in cmd else ""
+    if rest.startswith("라디오") or rest.startswith("radio"):
+        sub = rest.split(" ", 1)[1].strip() if " " in rest else ""
+        return ["--radio", "off" if sub in TV_OFF else "on"]
     return ["--stop"] if rest in TV_OFF else []
 
 

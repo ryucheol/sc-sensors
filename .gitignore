@@ -142,3 +142,5 @@ lights_seen.jsonl
 
 # 보조 히터 1분 기록(heater/aux_control.py)
 aux_log.csv
+tv_dash_wanted
+tv_radio_on
