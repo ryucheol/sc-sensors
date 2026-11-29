@@ -36,6 +36,21 @@ def menu_ctx():
             "now": time.time()}
 
 
+def calendar_info(now):
+    """대시보드 '일정' 칸: 24시간 안 일정(notify/calendar_sync.py가 5분마다 받은 calendar.json)."""
+    d = jload("calendar.json", {}) or {}
+    nd = os.path.join(BASE, "notify")
+    if nd not in sys.path: sys.path.insert(0, nd)
+    try:
+        import calendar_sync as cs
+        evs = cs.upcoming(d, now)
+    except Exception:
+        evs = []
+    return {"fetched": int(d.get("fetched") or 0),
+            "events": [{"title": e.get("title"), "start": int(e["start"] / 1000), "end": int(e["end"] / 1000),
+                        "allDay": bool(e.get("allDay"))} for e in evs]}
+
+
 def timer_info(now):
     """대시보드용 타이머: 기다리는 중이면 남은 시간, 울렸는데 확인 전이면 ringing(1시간 지나면 숨김)."""
     t = jload("timer.json", {}) or {}
@@ -357,6 +372,7 @@ def status():
         "forecast": {"hourly": hourly, "daily": fc.get("daily") or {}, "base": fc.get("base")},
         "series": series(now_ts),
         "timer": timer_info(now_ts),
+        "calendar": calendar_info(now_ts),
         **radio_info(),
     }
 
@@ -409,6 +425,22 @@ class H(BaseHTTPRequestHandler):
                                                "radio_icon": rs.ICON.get(st.get("group"), "📻"),
                                                "radio_vol": rg.station_volume(sid)},
                                               ensure_ascii=False), "application/json; charset=utf-8")
+        if path == "/api/radio/toggle":  # 리모컨 확인 길게: 라디오 켜기(마지막 방송)/끄기(11-29)
+            if not same_origin(self.headers):
+                return self._send(403, "forbidden", "text/plain; charset=utf-8")
+            cur = radio_station()
+            if cur:
+                write_atomic(RADIO_LAST, cur + "\n")
+                try: os.remove(RADIO_FLAG)
+                except OSError: pass
+                return self._send(200, json.dumps({"radio": False, "radio_name": rs.STATIONS[cur]["name"]},
+                                                  ensure_ascii=False), "application/json; charset=utf-8")
+            sid = radio_step(0)                    # 꺼져 있으면 radio_step은 마지막 방송을 켬
+            st = rs.STATIONS[sid]
+            return self._send(200, json.dumps({"radio": True, "radio_st": sid, "radio_name": st["name"],
+                                               "radio_icon": rs.ICON.get(st.get("group"), "📻"),
+                                               "radio_vol": rg.station_volume(sid)}, ensure_ascii=False),
+                              "application/json; charset=utf-8")
         if path == "/api/radio/gain":  # 메뉴가 닫힌 채 리모컨 ▲(+1)/▼(-1): 지금 방송 음량 보정 ±1 dB(방송마다 저장, 11-29)
             if not same_origin(self.headers):
                 return self._send(403, "forbidden", "text/plain; charset=utf-8")

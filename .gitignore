@@ -148,3 +148,5 @@ tv_radio_last
 tv_autostart_off
 timer.json
 radio_gain.json
+calendar.json
+calendar_said.json

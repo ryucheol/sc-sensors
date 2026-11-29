@@ -6,9 +6,10 @@
   tv_cast.py --list   # 찾은 캐스트 기기 목록
   tv_cast.py --clock [beta] [--chime 10|30|60|off]  # 사용자 시계 페이지(…gitlab.io/ 또는 /beta/), 시보 간격 지정
   tv_cast.py --radio on|off|목록|다음|이전|<번호·방송>  # 라디오 켜기(대시보드가 안 떠 있으면 띄움)/끄기/목록/고르기
-                                        #   방송: radio_stations.py(클래식 1~4, 뉴스 5~9, 경제 10~11, 아시아 12~13) — 3초 안에 반영
+                                        #   방송: radio_stations.py(클래식 1~4, 한국 뉴스 5~8, 해외 뉴스 9~11, 경제 12~13) — 3초 안에 반영
 띄우면 tv_dash_wanted 를 만들어 tv_keep.py(cron)가 화면보호기로 넘어갈 때 다시 띄우게 하고, --stop이면 지운다.
---stop은 화면만 닫고 라디오 켜짐 상태는 남긴다(다시 띄우면 마지막 방송이 이어서). 소리를 끄려면 --radio off.
+--stop은 화면만 닫고 라디오 켜짐 상태는 남긴다. 대시보드를 띄우면(옵션 없이) 라디오를 마지막 방송으로 켠다(11-29).
+소리를 끄려면 --radio off · 리모컨 확인 길게 · 텔레그램 '라디오 끔'.
 
 TV 고르기(검색은 연결이 끝날 때까지 켜 둔다 — 먼저 끄면 연결 실패): 오디오 전용(Home Mini 등)은 제외하고, 이름·모델·제조사에 TV_CAST_NAME(기본 "TCL")이
 들어간 기기 → 없으면 첫 번째 영상 기기.
@@ -101,6 +102,8 @@ def main():
             print("라디오 켬: %s (TV가 30초 안에 바꿔 틂)" % name); return 0
         sys.argv = sys.argv[:i]
         print("라디오 켬: %s — 대시보드부터 띄움" % name)
+    if not any(a in sys.argv for a in ("--stop", "--list", "--clock")):
+        radio(True)          # 대시보드를 띄우면 라디오도 켬(마지막 방송, 사용자 11-29). 끄기는 리모컨 확인 길게·'라디오 끔'
     tv, allc, br = find_tv()
     try:
         return run(tv, allc)

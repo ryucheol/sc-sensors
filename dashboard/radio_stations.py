@@ -55,8 +55,17 @@ STATIONS = {   # 넣은 순서 = 번호(1부터)
                   "note": "중국 중앙인민방송 뉴스 채널, 중국어(보통화) · 약 21MB/시간"},
 }
 DEFAULT = "kbs"
-ORDER = list(STATIONS)
-ICON = {"클래식": "🎻", "뉴스": "📻", "경제": "📈", "아시아": "🌏"}
+# 번호 순서 = 성격별 묶음(사용자 11-29): 클래식 1~4 · 한국 뉴스 5~8 · 해외 뉴스 9~11 · 경제 12~13
+ORDER = ["kbs", "wqxr", "venice", "classique",
+         "kbs1", "mbc", "ytn", "cbs",
+         "wnyc", "nhk", "cnr",
+         "bloomberg", "cnbc"]
+for _k in ("wnyc", "nhk", "cnr"):
+    STATIONS[_k]["group"] = "해외 뉴스"
+for _k in ("kbs1", "mbc", "ytn", "cbs"):
+    STATIONS[_k]["group"] = "한국 뉴스"
+STATIONS = {k: STATIONS[k] for k in ORDER}
+ICON = {"클래식": "🎻", "한국 뉴스": "📻", "해외 뉴스": "🌏", "경제": "📈"}
 
 ALIASES = {
     "kbs": "kbs", "케이비에스": "kbs", "클래식fm": "kbs", "1fm": "kbs", "kbs클래식": "kbs",

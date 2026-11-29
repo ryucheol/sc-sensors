@@ -13,7 +13,20 @@
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
     font-family: "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif; overflow: hidden; }
   #wrap { position: absolute; inset: 1.6vw; display: grid; gap: 1.2vw;
-    grid-template-columns: 1.25fr 1fr; grid-template-rows: auto minmax(0,1.1fr) minmax(0,1fr); transition: transform 2s; }
+    grid-template-columns: 1.25fr 1fr; grid-template-rows: auto minmax(0,1.05fr) minmax(0,.62fr) minmax(0,.78fr); transition: transform 2s; }
+  #temps { grid-column: 1; grid-row: 2; } #heater { grid-column: 2; grid-row: 2; }
+  /* 일정(구글 기본 캘린더, 24시간 안) */
+  #schedP { grid-column: 2; grid-row: 3; display: flex; flex-direction: column; }
+  #sched { margin-top: .5vw; display: flex; flex-direction: column; gap: .35vw; }
+  #sched .ev { display: flex; gap: 1vw; align-items: baseline; font-size: 1.7vw; white-space: nowrap; overflow: hidden; }
+  #sched .tm { color: var(--dim); font-variant-numeric: tabular-nums; min-width: 5.2vw; }
+  #sched .tt { overflow: hidden; text-overflow: ellipsis; flex: 1; }
+  #sched .in { color: var(--dim); font-size: 1.25vw; }
+  #sched .ev.now { color: #ffd166; font-weight: 700; }
+  #sched .ev.now .tm, #sched .ev.now .in { color: #ffd166; }
+  #sched .ev.soon .tt { color: #9fe0a8; }
+  #sched .ev.past { opacity: .45; }
+  #sched .empty { color: var(--dim); font-size: 1.4vw; }
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 1vw; padding: 1.2vw 1.6vw; min-width: 0; }
   .lbl { color: var(--dim); font-size: 1.25vw; }
   header { grid-column: 1 / 3; display: flex; align-items: baseline; justify-content: space-between; }
@@ -82,12 +95,12 @@
   #note { font-size: 1.5vw; color: var(--warn); min-height: 1.8vw; }
 
   /* 그래프·예보 */
-  #chartP { grid-column: 1 / 2; display: flex; flex-direction: column; }
+  #chartP { grid-column: 1 / 2; grid-row: 3 / 5; display: flex; flex-direction: column; }
   #chartBox { flex: 1; position: relative; min-height: 0; }
   #chart { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
   #legend { display: flex; gap: 1.6vw; font-size: 1.2vw; color: var(--dim); }
   #legend i { display: inline-block; width: 1.4vw; height: .35vw; vertical-align: middle; margin-right: .4vw; }
-  #fcP { grid-column: 2 / 3; }
+  #fcP { grid-column: 2 / 3; grid-row: 4; }
   #fcP { display: flex; flex-direction: column; justify-content: space-between; }
   #fc { display: grid; grid-template-columns: repeat(7, 1fr); gap: .4vw; margin-top: .6vw; text-align: center; }
   #fc .h { font-size: 1.6vw; color: var(--dim); }
@@ -132,6 +145,11 @@
       <span style="margin-left:auto">지난 24시간</span>
     </div>
     <div id="chartBox"><canvas id="chart"></canvas></div>
+  </section>
+
+  <section class="panel" id="schedP">
+    <div class="lbl">📅 일정 (24시간)</div>
+    <div id="sched"><div class="empty">불러오는 중…</div></div>
   </section>
 
   <section class="panel" id="fcP">
@@ -186,8 +204,12 @@ function timerAck() {
   var x = new XMLHttpRequest(); x.open("POST", "/api/timer/ack?t=" + Date.now()); x.setRequestHeader("X-TV-Dash", "1"); x.send();
   return true;
 }
+var enterHeld = false, enterLast = 0;                   // 확인 키를 누르고 있는 중(첫 keydown ~ keyup), 마지막 keydown 시각
 document.addEventListener("keydown", function (e) {     // 알림이 떠 있으면 확인·Esc·뒤로는 알림 닫기만(메뉴 안 열림)
-  if ((e.key === "Enter" || e.key === "Escape" || e.key === "Backspace") && timerAck()) { e.preventDefault(); e.stopImmediatePropagation(); }
+  if ((e.key === "Enter" || e.key === "Escape" || e.key === "Backspace" || e.key === "BrowserBack" || e.key === "GoBack") && timerAck()) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (e.key === "Enter") { enterHeld = true; enterLast = Date.now(); }   // 이어 오는 반복 keydown 무시
+  }
 }, true);
 
 function temp(id, s, now) {
@@ -325,13 +347,40 @@ function render(d) {
     dh += "<span>" + m + "/" + dd + " <b>" + (v.tmn !== undefined ? Math.round(v.tmn) + "°" : "") + (v.tmn !== undefined && v.tmx !== undefined ? " / " : "") + (v.tmx !== undefined ? Math.round(v.tmx) + "°" : "") + "</b></span>";
   });
   $("daily").innerHTML = dh;
+  renderSched(d.calendar, now);
   drawChart(d.series || [], now);
   fitPanels();
   setTimeout(beacon, 1500);
 }
 
+// 일정 칸: 지금 하는 일정은 노랑(남은 분), 1시간 안은 초록, 그 뒤는 'N시간 뒤'. 매분 다시 그려 상태가 바뀜
+function relTxt(sec) {
+  if (sec < 3600) return Math.max(1, Math.round(sec / 60)) + "분 뒤";
+  var h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+  return h + "시간" + (m && h < 6 ? " " + m + "분" : "") + " 뒤";
+}
+function renderSched(c, now) {
+  var box = $("sched"); if (!box) return;
+  if (!c) { box.innerHTML = '<div class="empty">일정 정보 없음</div>'; return; }
+  var evs = (c.events || []).filter(function (e) { return e.end > now; }), h = "", shown = 0;
+  evs.forEach(function (e) {
+    if (shown >= 6) return;
+    var cls = "ev", tm, info;
+    if (e.allDay) { tm = "종일"; info = ""; }
+    else if (e.start <= now) { cls += " now"; tm = hm(e.start); info = "지금 · " + Math.max(1, Math.round((e.end - now) / 60)) + "분 남음"; }
+    else { if (e.start - now <= 3600) cls += " soon"; tm = hm(e.start); info = relTxt(e.start - now); }
+    var dayTag = (!e.allDay && new Date(e.start * 1000).getDate() !== new Date(now * 1000).getDate()) ? "내일 " : "";
+    h += '<div class="' + cls + '"><span class="tm">' + dayTag + tm + '</span><span class="tt">' + esc(e.title || "(제목 없음)") +
+         '</span><span class="in">' + info + "</span></div>";
+    shown++;
+  });
+  var stale = c.fetched && now - c.fetched > 1800 ? '<div class="empty">⚠ 캘린더 ' + ago(now - c.fetched) + " 받음</div>" : "";
+  box.innerHTML = (h || '<div class="empty">24시간 안에 일정 없음</div>') + stale;
+}
+setInterval(function () { if (last && last.calendar) renderSched(last.calendar, Math.round(Date.now() / 1000 + timerSkew)); }, 30000);
+
 function fitPanels() {
-  ["temps", "heater", "fcP"].forEach(function (id) {
+  ["temps", "heater", "schedP", "fcP"].forEach(function (id) {
     var p = $(id), inner = p.querySelector(".fit");
     if (!inner) {
       inner = document.createElement("div"); inner.className = "fit";
@@ -462,7 +511,7 @@ tick(); setInterval(tick, 1000);
 load(); setInterval(load, 30000);
 </script>
 <div id="menu"><div class="tabs" id="menuTabs"></div><div class="val" id="menuVal"></div>
-  <div class="cur" id="menuCur"></div><div class="hint">◀ ▶ 항목 · ▲ ▼ 값 · 확인 적용 · 10초 뒤 닫힘 · CH 라디오 · (메뉴 밖 ▲▼ = 방송 음량)</div></div>
+  <div class="cur" id="menuCur"></div><div class="hint">◀ ▶ 항목 · ▲ ▼ 값 · 확인 적용 · 10초 뒤 닫힘 · CH 라디오 · (메뉴 밖: ▲▼ 방송 음량 · 확인 길게 라디오 켜기/끄기)</div></div>
 <div id="menuMsg"></div>
 <div id="timerAlarm"><div class="box"><div class="big"></div><div class="sub"></div></div></div>
 <script>
@@ -472,7 +521,16 @@ load(); setInterval(load, 30000);
   function $m(id) { return document.getElementById(id); }
   function esc2(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
   function arm() { clearTimeout(M.timer); M.timer = setTimeout(close, 10000); }
-  function close() { M.open = false; clearTimeout(M.timer); $m("menu").className = ""; }
+  // 뒤로: TCL 리모컨은 key='BrowserBack'(11-29 실측). 메뉴가 열려 있을 땐 메뉴만 닫는다.
+  // 키를 막아도 캐스트 앱이 뒤로 가기를 할 수 있어서, 메뉴를 열 때 기록(history)을 하나 쌓아 두고
+  // 뒤로 가기가 그 기록만 소비하게 한다(popstate → 메뉴 닫기, 앱은 그대로).
+  var BACK_KEYS = ["BrowserBack", "GoBack", "Escape", "Backspace"], pushed = false;
+  function close() {
+    M.open = false; clearTimeout(M.timer); $m("menu").className = "";
+    if (pushed) { pushed = false; try { history.back(); } catch (e) {} }
+  }
+  window.addEventListener("popstate", function () { if (pushed) { pushed = false; M.open = false; clearTimeout(M.timer); $m("menu").className = ""; } });
+  function guardBack() { if (!pushed) { try { history.pushState({ menu: 1 }, ""); pushed = true; } catch (e) {} } }
   function show(msg, bad) {
     var b = $m("menuMsg"); b.textContent = msg; b.className = bad ? "bad" : ""; b.style.display = "block";
     clearTimeout(show.t); show.t = setTimeout(function () { b.style.display = "none"; }, 4000);
@@ -514,7 +572,7 @@ load(); setInterval(load, 30000);
       if (!M.items.length) return;
       M.pick = {};
       M.items.forEach(function (it) { M.pick[it.id] = it.cur; });   // 모르면 null('?') — ▲▼를 눌러야 값이 생김
-      M.i = Math.min(M.i, M.items.length - 1); M.open = true; $m("menu").className = "on"; render(); arm();
+      M.i = Math.min(M.i, M.items.length - 1); M.open = true; $m("menu").className = "on"; guardBack(); render(); arm();
     };
     x.send();
   }
@@ -545,11 +603,43 @@ load(); setInterval(load, 30000);
     x.onerror = x.ontimeout = function () { M.busy = false; show("⚠ Pi 응답 없음", true); };
     x.send(); close();
   }
+  // 확인: 메뉴가 열려 있으면 바로 적용. 닫혀 있으면 떼는 순간 판단 — 짧게 = 메뉴 열기, 0.8초 넘게 누름 = 라디오 켜기/끄기
+  var okDown = 0, okLong = false, okTimer = 0;
+  function radioToggle() {
+    var x = new XMLHttpRequest(); x.open("GET", "/api/radio/toggle?t=" + Date.now()); x.timeout = 5000;
+    x.setRequestHeader("X-TV-Dash", "1");
+    x.onload = function () {
+      if (x.status !== 200) return;
+      try {
+        var r = JSON.parse(x.responseText);
+        if (r.radio) { radioSetVol(r.radio_vol); radioSync(true, r.radio_st);
+                       chToast((r.radio_icon || "📻") + " " + esc2(r.radio_name) + '<span class="sub">라디오 켬 · 확인 길게 = 끄기</span>'); }
+        else { radioSync(false, null); chToast("🔇 라디오 끔" + '<span class="sub">확인 길게 = 다시 켜기 · CH▲▼ = 방송 고르기</span>'); }
+        load();
+      } catch (err) {}
+    };
+    x.send();
+  }
+  // TCL 리모컨 실측(11-29): 확인을 누르고 있으면 keydown이 0.05초마다 repeat=false로 계속 오고, 뗄 때 keyup 한 번
+  // → 첫 keydown부터 keyup까지를 한 번 누름으로 본다(enterHeld). 짧게 누르면 keydown·keyup이 거의 동시에 옴.
+  document.addEventListener("keyup", function (e) {
+    if (e.key !== "Enter") return;
+    enterHeld = false;
+    if (!okDown) return;
+    e.preventDefault(); clearTimeout(okTimer);
+    var wasLong = okLong; okDown = 0; okLong = false;
+    if (!wasLong) openMenu();
+  });
   document.addEventListener("keydown", function (e) {
     var k = e.key;
     if (k === "Enter") {
-      e.preventDefault(); if (e.repeat) return;
-      if (M.open) apply(); else openMenu();
+      e.preventDefault();
+      var nowK = Date.now(), rep = enterHeld && nowK - enterLast < 400; enterLast = nowK;   // 0.4초 안에 이어 오면 반복(keyup을 놓쳐도 풀림)
+      if (e.repeat || rep) return;                              // 누르고 있는 동안 반복해 오는 keydown은 무시
+      enterHeld = true;
+      if (M.open) { apply(); return; }
+      okDown = Date.now(); okLong = false; clearTimeout(okTimer);
+      okTimer = setTimeout(function () { if (okDown) { okLong = true; radioToggle(); } }, 800);
       return;
     }
     if (!M.open) {                                      // 메뉴가 닫혀 있으면 ▲▼ = 지금 방송 음량 보정 ±1 dB(저장)
@@ -558,7 +648,7 @@ load(); setInterval(load, 30000);
     }
     if (k === "ArrowLeft" || k === "ArrowRight") { e.preventDefault(); M.i = (M.i + (k === "ArrowRight" ? 1 : -1) + M.items.length) % M.items.length; render(); arm(); }
     else if (k === "ArrowUp" || k === "ArrowDown") { e.preventDefault(); step(k === "ArrowUp" ? 1 : -1); }
-    else if (k === "Escape" || k === "Backspace") { e.preventDefault(); close(); }
+    else if (BACK_KEYS.indexOf(k) >= 0) { e.preventDefault(); e.stopPropagation(); close(); }
   });
 })();
 </script>

@@ -1,7 +1,7 @@
 /*
  * Code.gs — 농막/선반 센서 데이터 수집 Apps Script 웹앱 (SITE 접두사로 여러 시트 공용).
  *
- * ★★ 버전: 2026-11-25 v17  ← 붙여넣기 전에 이 줄 확인! (아래 CODE_VERSION 과 같아야 함) ★★
+ * ★★ 버전: 2026-11-29 v18  ← 붙여넣기 전에 이 줄 확인! (아래 CODE_VERSION 과 같아야 함) ★★
  *   이 버전 요약: SITE 접두사 · mode current(+SSID/IP+배터리 예상일) · avg · hist(upsert) ·
  *                 batt · presence · cmd_pull/ack(+캘린더) · weather(기상청 → 예보·관측·중기·일자료·예보검증 탭) · 멱등 업로드.
  *   배포된 버전 확인법: 브라우저로 /exec?q=weather 를 열면 {"version":"2026-11-11 v12", ...} 가 보임.
@@ -9,6 +9,8 @@
  *   ⚠ 붙여넣은 뒤 SECRET 을 실제 값으로 다시 넣을 것. '새 배포'를 만들면 URL이 바뀌어 Pi 업로드가 모두 끊긴다.
  *
  * 변경 이력:
+ *   v18 (2026-11-29) mode:events — Pi(notify/calendar_sync.py)에 기본 캘린더의 일정(지금-1시간 ~ +hours, 기본 24시간)을
+ *                    [{title, start, end, allDay}] 로 돌려줌(TV 대시보드 '일정' 칸 + 시작 시각 음성 안내). 시트는 안 씀.
  *   v17 (2026-11-25) mode:pred — Pi heater/predict_log.py 의 '밤사이 실내 예측 ↔ 다음 날 실측'을 '<SITE>_실내예측검증' 탭에 대상 시각 키로 저장(덮어쓰기/추가).
  *   v16 (2026-11-25) ?q=now 응답을 {now: 현재 탭, hist: '최근5일_시간별' 머리 2줄 + 끝 40행} 으로(시계 카드의 24시간 그래프용).
  *   v15 (2026-11-25) doGet ?q=now&t=<토큰> — '<SITE>_현재' 탭 A1:H40 표시값을 JSON 배열로 반환(스마트 시계 화면용, smartclock/).
@@ -44,7 +46,7 @@
  * 특징: 중복 제거를 서버에서 처리(멱등). 중복 기준 (센서, 정시 버킷). 시각은 실제 날짜값으로 저장.
  */
 
-var CODE_VERSION = '2026-11-25 v17';   // ← /exec(doGet) 응답·붙여넣기 확인용. 고칠 때마다 갱신.
+var CODE_VERSION = '2026-11-29 v18';   // ← /exec(doGet) 응답·붙여넣기 확인용. 고칠 때마다 갱신.
 var SITE = '농막';                 // ← 장소 접두사. 두 번째 시트(예: 선반)는 '선반' 으로만 바꾸면 됨
 var SECRET = 'CHANGE-ME';          // ← 게이트웨이의 FARMHUT_SECRET 과 동일하게
 var SHEET_NAME = SITE + '_시간별';
@@ -696,6 +698,24 @@ function removeWatchdog() {
 // 드라이브 권한 승인용: 편집기에서 한 번 실행
 function driveTest() { Logger.log(_rawFolder().getName() + ' ' + _rawFolder().getId()); }
 
+// ── v18 mode:events ── 기본 캘린더 일정 목록(반복 일정은 구글이 펼쳐 줌). 시각은 epoch ms.
+function _postEvents(body) {
+  var hours = Math.max(1, Math.min(72, Number(body.hours) || 24));
+  var now = new Date();
+  var from = new Date(now.getTime() - 3600 * 1000);
+  var to = new Date(now.getTime() + hours * 3600 * 1000);
+  var evs = CalendarApp.getDefaultCalendar().getEvents(from, to);
+  var out = [];
+  for (var i = 0; i < evs.length && out.length < 50; i++) {
+    var ev = evs[i], allDay = ev.isAllDayEvent();
+    var st = allDay ? ev.getAllDayStartDate() : ev.getStartTime();
+    var en = allDay ? ev.getAllDayEndDate() : ev.getEndTime();
+    out.push({ title: String(ev.getTitle() || ''), start: st.getTime(), end: en.getTime(), allDay: allDay,
+               id: String(ev.getId() || '') + '@' + st.getTime() });
+  }
+  return _json({ ok: true, version: CODE_VERSION, now: now.getTime(), events: out });
+}
+
 function doPost(e) {
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
@@ -715,6 +735,7 @@ function doPost(e) {
     if (body.mode === 'summary') return _postSummary(body);
     if (body.mode === 'rawfile') return _postRawFile(body);
     if (body.mode === 'pred') return _postPred(body);
+    if (body.mode === 'events') return _postEvents(body);
     var sensor = String(body.sensor || '').trim();
     var records = body.records || [];
     if (!sensor || !records.length) return _json({ ok: true, added: 0, skipped: 0, note: 'empty' });
