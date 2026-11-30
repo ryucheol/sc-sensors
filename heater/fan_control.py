@@ -142,6 +142,9 @@ def main(argv):
     if cur is None:
         log("선풍기 플러그 응답 없음: %s" % s.get("Error"))
         import plug_alert; plug_alert.check("선풍기", False)
+        # 상태를 모르면 fan_on 표시를 지운다 — 남겨 두면 열모델 로그·시간요약에 '선풍기 60분'이 계속 찍힘(11-29~12-01 실제 사례)
+        if os.path.exists(P["flag"]):
+            os.remove(P["flag"])
         return 1
     import plug_alert; plug_alert.check("선풍기", True)
     st = load(P["state"], {}) or {}
