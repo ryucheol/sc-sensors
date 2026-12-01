@@ -151,3 +151,6 @@ timer.json
 radio_gain.json
 calendar.json
 calendar_said.json
+dev_usage.json
+dev_usage.json.tmp
+dev_usage.log

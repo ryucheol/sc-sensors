@@ -36,6 +36,7 @@ ALIASES = {
     "불": "불", "lights": "불", "등": "불",
     "조리": "조리", "요리": "조리", "cook": "조리",
     "환기": "환기", "문열기": "환기", "vent": "환기",
+    "사용량": "사용량", "usage": "사용량", "데이터": "사용량",
 }
 EVENTS_FILE = os.path.join(BASE, "events.csv")   # 열모델에서 뺄 '잴 수 없는 열' 구간: start,end,kind,note
 EVENT_DEFAULT_MIN = {"조리": 60, "환기": 20}
@@ -444,7 +445,9 @@ def run(cmd_text):
     for i, t in enumerate(toks):
         if t.lower() in ALIASES: verb = ALIASES[t.lower()]; word = toks.pop(i); break
     if not verb:
-        return "오류", "알 수 없는 명령 — 난방 / 동파 / 취침 / 도착 HH:MM [내일|날짜] [목표°C] / 도착 취소 / 상태 / 점검 / 기상 / 선풍기 켜|꺼|자동 / 공유 [N시간|N분|끔] / 센서 / 보조 켜|꺼|자동 / 아침 06:30 / 시보 켜|끔 / 다락등 켜|꺼 / 불 켜|꺼 <등|1층|전체> / 불 상태"
+        return "오류", "알 수 없는 명령 — 난방 / 동파 / 취침 / 도착 HH:MM [내일|날짜] [목표°C] / 도착 취소 / 상태 / 점검 / 기상 / 선풍기 켜|꺼|자동 / 공유 [N시간|N분|끔] / 센서 / 보조 켜|꺼|자동 / 아침 06:30 / 시보 켜|끔 / 다락등 켜|꺼 / 불 켜|꺼 <등|1층|전체> / 불 상태 / 사용량 [오늘|지난달]"
+    if verb == "사용량":   # 기기별 인터넷 사용량(notify/dev_usage.py, nftables 계측)
+        return usage_cmd(toks)
     if verb == "상태":
         lt = light_status()
         return "완료", status_text() + (" · " + lt if lt else "")
@@ -503,6 +506,19 @@ def run(cmd_text):
         except Exception as e:
             out += "\n불 끄기 실패: %s" % e
     return "완료", (out + "\n" + status_text())[-800:]
+
+
+def usage_cmd(toks):
+    """사용량 [오늘|이번달|지난달] → 기기별·회선별 표(동글/핫스팟 Wi-Fi · LTE)."""
+    import importlib
+    p = os.path.join(BASE, "notify")
+    if p not in sys.path: sys.path.insert(0, p)
+    import dev_usage
+    du = importlib.reload(dev_usage)
+    which = next((t for t in toks if t in ("오늘", "이번달", "지난달")), "이번달")
+    st = du.load()
+    note = "" if st.get("updated") else "\n(계측 미설치: sudo bash scripts/install_dev_acct.sh + cron)"
+    return "완료", (du.report(st, which) + note)[-900:]
 
 
 def _lights():

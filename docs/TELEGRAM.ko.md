@@ -133,3 +133,20 @@ journalctl -u cabin-watch -n 20        # "감시 시작" 확인. 로그: ~/smart
 - 동글 관리 화면에도 월 한도(DataLimit) 설정이 있다. 같은 값으로 맞춰 두면 동글 화면과 텔레그램 숫자가 일치한다.
 - 다음 단계(보류): 95% 이상이면 Pi(공유기)가 Home Mini 등 LAN 기기의 인터넷 전달을 막고 시트·텔레그램만 남기기(iptables, sudo 설정 필요).
 - 데이터 절약: 휴대폰은 Ryufarm에 붙이지 않는다(사진 백업·업데이트). Pi 자동 업데이트(unattended-upgrades)는 끈다. Home Mini 펌웨어 업데이트는 집에서 미리 한다.
+
+## 기기별 사용량 (2026-12-01, `notify/dev_usage.py`, 명령 `사용량`)
+- 왜: tplus 100G 동글 11월 사용량 44GB 중 TV(대시보드 라디오·유튜브) 몫을 따로 알고 싶었다. 기존 WAN 가드는 **LTE(eth1)로 나가는 것만** 세므로 동글/핫스팟(wlan0) 쪽은 기기별 숫자가 없었다.
+- 계측: `scripts/farmhut-dev-acct`가 nftables 표 `inet farmhut_acct`를 만든다. **아무것도 막지 않는 계측 전용**이며, forward 훅 priority 100에서 Ryufarm 기기 IP × 회선(wlan0 = 동글/핫스팟, eth1 = LTE)마다 올림·내림 바이트를 센다. WAN 가드가 막은 패킷은 세지 않는다. Pi 자신의 바깥 통신(시트·텔레그램·라디오 중계)은 output/input 훅에서 키 `10.42.0.1`(표에서 'Pi')로 따로 센다. TV 라디오는 Pi가 받아 TV로 넘기므로 **TV 줄이 아니라 Pi 줄에 잡힌다**. TV 줄은 유튜브·앱 업데이트 등 TV가 직접 쓴 것이다. Pi ↔ Ryufarm 기기, Tailscale 통신은 세지 않는다.
+- 수집: cron이 10분마다 `notify/dev_usage.py`를 돌려 카운터 증가분을 날짜별로 `dev_usage.json`에 쌓는다(70일 보관). 재부팅 등으로 카운터가 0이 되면 그 값 전부를 증가분으로 친다.
+- 이름: `/etc/NetworkManager/dnsmasq-shared.d/farmhut-static.conf`의 고정 IP 이름을 쓴다(tcl-tv → TV, homemini → Home Mini 등). 이름이 없으면 IP로 나온다.
+- 명령(텔레그램 `/usage`, Pi 터미널 `python3 notify/dev_usage.py report [오늘|이번달|지난달]`):
+  `사용량`(이번 달) · `사용량 오늘` · `사용량 지난달` — 많이 쓴 기기부터, 회선별로 나눠 표시. 월표에서는 1MB 미만 기기를 뺀다.
+- 설치(Pi, 한 번):
+  ```bash
+  cd ~/smart-cabin && git pull
+  sudo bash scripts/install_dev_acct.sh       # /usr/local/sbin 복사 + sudoers(이 스크립트만) + 부팅 서비스
+  crontab -e   # 추가: */10 * * * * cd ~/smart-cabin && /usr/bin/python3 notify/dev_usage.py >> dev_usage.log 2>&1
+  python3 notify/dev_usage.py && python3 notify/dev_usage.py report 오늘
+  ```
+  root 소유 사본이라 스크립트를 고친 뒤에는 `git pull`만으로 반영되지 않는다. 설치 스크립트를 다시 돌려야 한다.
+- 시험: 네트워크 네임스페이스에서 가짜 TV(10.42.0.14) → 라우터(eth0 → wlan0)로 1,000바이트 ping 5번 → 올림·내림 각 5,140바이트, 정확히 일치(12-01). Pi 자신의 ping 2번(528바이트) → Pi 줄 1,056바이트, Pi → TV(LAN)는 안 셈.
