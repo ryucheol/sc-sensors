@@ -11,7 +11,7 @@
 - 히터·메뉴를 바꾸는 요청(/api/menu*, /api/timer/ack, POST 전부)은 받지 않는다(집 TV에서 농막을 건드리지 않게).
 - 집 LAN(HOME_DASH_LAN, 기본 192.168.0.0/24)에서도 응답한다.
 """
-import ipaddress, json, os, subprocess, sys, threading, time, urllib.request
+import ipaddress, json, os, subprocess, sys, threading, time, urllib.error, urllib.request
 from urllib.parse import parse_qs
 from http.server import ThreadingHTTPServer
 
@@ -22,7 +22,11 @@ CABIN = os.environ.get("CABIN_DASH", "http://100.119.0.27:8080").rstrip("/")
 PORT = int(os.environ.get("HOME_DASH_PORT", "8080"))
 REFRESH_S = 30
 CLOCK_ORIGIN = "https://clock-cdafab.gitlab.io"
-CLOCK_PAGE_S = 600                               # 시계 index.html 은 10분 간직(배포가 바뀌면 그 뒤 새 파일로)
+CLOCK_PAGE_S = 600
+# 뉴스: 시계는 사용자 Cloudflare 워커를 거치는데 워커가 Origin을 clock-cdafab.gitlab.io 만 허락(12-03) → home-pi 사본은
+# 브라우저가 막음. JS 안의 워커 주소를 /clock-news 로 바꾸고, home-pi가 GitLab Origin을 붙여 워커에 대신 물음.
+NEWS_WORKER = os.environ.get("CLOCK_NEWS_WORKER", "https://clock-rss-proxy.ryuch.workers.dev")
+NEWS_PATH = "/clock-news"                               # 시계 index.html 은 10분 간직(배포가 바뀌면 그 뒤 새 파일로)
 _clk = {}                                        # 경로 → (받은 시각, 내용, 형식). assets/ 는 해시 이름이라 영구
 _clk_lock = threading.Lock()
 
@@ -182,11 +186,32 @@ class Home(td.H):
                 return self._send(200, json.dumps({"ok": True}), "application/json")
             except OSError as e:
                 return self._send(500, json.dumps({"ok": False, "error": str(e)}), "application/json")
+        if path == NEWS_PATH or path.startswith(NEWS_PATH + "/"):   # 시계 뉴스 → 워커(GitLab Origin으로)
+            return self._news(self.path[len(NEWS_PATH):] or "/")
         if path == "/clock" or path.startswith("/clock/"):   # 시계 중계(확인 길게 = 모드, 위 CLOCK_PROBE)
             return self._clock(path[len("/clock"):] or "/")
         if path == "/radio.aac" and self._is_cast():   # tv_dash._radio는 IP·?radio=1만 봄 → 캐스트 기기는 표시를 붙여 줌
             self.path += ("&" if "?" in self.path else "?") + "radio=1"
         return super().do_GET()                    # 화면·라디오·beacon은 tv_dash 그대로(집 Pi 파일)
+
+    def _news(self, rest):
+        req = urllib.request.Request(NEWS_WORKER + rest, headers={"Origin": CLOCK_ORIGIN, "User-Agent": "Mozilla/5.0"})
+        try:
+            r = urllib.request.urlopen(req, timeout=30)
+        except urllib.error.HTTPError as e:
+            r = e
+        except Exception as e:
+            return self._send(502, "news: %s" % e, "text/plain; charset=utf-8")
+        with r:
+            body = r.read()
+            self.send_response(r.status if hasattr(r, "status") else r.code)
+            for h in ("Content-Type", "X-Seen-Cursor"):
+                if r.headers.get(h):
+                    self.send_header(h, r.headers[h])
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
 
     def _clock(self, sub):
         if sub == "/":
@@ -198,7 +223,7 @@ class Home(td.H):
         if sub == "/index.html":
             body = clock_page(body)
             return self._send(200, body, ct)
-        b = body
+        b = body.replace(NEWS_WORKER.encode(), NEWS_PATH.encode()) if sub.endswith(".js") else body
         self.send_response(200)
         self.send_header("Content-Type", ct)
         self.send_header("Content-Length", str(len(b)))
