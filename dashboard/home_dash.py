@@ -57,8 +57,8 @@ def merge(cabin, radio, here):
 class Home(td.H):
     server_version = "homedash/1"
 
-    def log_message(self, fmt, *a):            # 라디오 중계 요청만 남김(소리 안 날 때 진단, *.log는 gitignore)
-        if self.path.startswith("/radio.aac"):
+    def log_message(self, fmt, *a):            # 라디오 요청만 남김(소리·리모컨 진단, *.log는 gitignore)
+        if self.path.startswith(("/radio.aac", "/api/radio/")):
             try:
                 with open(os.path.join(td.BASE, "home_dash.log"), "a", encoding="utf-8") as f:
                     f.write("%s %s %s\n" % (time.strftime("%m-%d %H:%M:%S"), self.client_address[0], fmt % a))
