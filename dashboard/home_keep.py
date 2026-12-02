@@ -1,0 +1,165 @@
+# -*- coding: utf-8 -*-
+"""집 TV(Cheol's GTV, Chromecast HD) 대시보드 자동 캐스트 — user 서비스 home-keep, ~/cast-venv/bin/python.
+
+집 TV는 ADB가 없어서(농막 tv_keep.py처럼 화면보호기를 키로 막지 못함) 캐스트 상태와 페이지가 알린 화면 상태로 판단한다.
+30초마다:
+  - TV가 네트워크에 안 보이면(3번 연속) '꺼짐'. 꺼짐 → 켜짐이면 20초 기다렸다 캐스트.
+  - DashCast인데 페이지가 가려짐(home_dash /api/tvvis):
+      가려진 순간 리모컨 입력이 IDLE_MIN초 넘게 없었으면 → 화면보호기 → 다시 캐스트.
+      입력 직후 가려졌으면 → 사람이 다른 앱(유튜브 등)을 연 것 → '쉼'.
+  - 캐스트 앱이 화면보호기(Backdrop)면 → 다시 캐스트(쉼이 아닐 때).
+  - 다른 캐스트 앱(유튜브 캐스트 등)이면 → '쉼'.
+  '쉼'은 TV를 껐다 켜거나 대시보드 페이지가 다시 보이면 풀린다.
+끄기: 표시 파일 home_keep_off 가 있으면 아무것도 안 한다.  기록: home_keep.log
+DashCast가 이미 떠 있을 때 다시 load_url하면 옛 페이지가 남아서(12-03) 먼저 quit_app 한다.
+"""
+import json, os, socket, sys, time, urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BASE = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import pychromecast                                  # noqa: E402
+from pychromecast.controllers.dashcast import DashCastController  # noqa: E402
+
+NAME = os.environ.get("HOME_TV_NAME", "Cheol's GTV")
+PORT = int(os.environ.get("HOME_DASH_PORT", "8080"))
+OFF = os.path.join(BASE, "home_keep_off")
+LOG = os.path.join(BASE, "home_keep.log")
+EVERY = 30
+MISS_AS_OFF = 3          # 3번(약 1.5분) 연속 못 찾으면 꺼짐
+BOOT_WAIT = 20           # 켜진 뒤 홈 화면이 뜰 때까지
+IDLE_MIN = 300           # 가려진 순간 입력 없던 시간이 이보다 길면 화면보호기로 봄(구글 TV 화면보호기 기본 10분 이상)
+DASHCAST = "84912283"
+AMBIENT_IDS = {"E8C28D3C"}
+AMBIENT_WORDS = ("backdrop", "ambient", "screensaver", "화면 보호", "앰비언트")
+
+
+def log(msg):
+    try:
+        lines = open(LOG, encoding="utf-8").readlines()[-299:] if os.path.exists(LOG) else []
+        lines.append("[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg))
+        open(LOG, "w", encoding="utf-8").writelines(lines)
+    except Exception:
+        pass
+
+
+def classify(app_id, name):
+    """(순수) → 'dash' | 'ambient' | 'none' | 'other'."""
+    if app_id == DASHCAST:
+        return "dash"
+    if not app_id:
+        return "none"
+    if app_id in AMBIENT_IDS or any(w in (name or "").lower() for w in AMBIENT_WORDS):
+        return "ambient"
+    return "other"
+
+
+def decide(kind, vis, paused, cast_ts=0):
+    """(순수) 켜져 있는 TV에서 할 일 → 'cast' | 'pause' | 'resume' | 'ok'.
+    vis: None(모름) 또는 home_dash /api/tvvis 내용(dict: vis, hid_idle, hid_ts, age).
+    cast_ts: 마지막으로 캐스트한 시각 — 그 직후 옛 페이지가 닫히며 알린 '가려짐'은 무시."""
+    if kind == "dash":
+        fresh = vis and vis.get("age") is not None and vis["age"] < 3 * EVERY
+        if fresh and vis.get("vis") == "hidden" and (vis.get("hid_ts") or 0) > cast_ts + 15:
+            if paused:
+                return "ok"
+            return "cast" if (vis.get("hid_idle") or 0) >= IDLE_MIN else "pause"
+        if fresh and vis.get("vis") == "visible" and paused:
+            return "resume"
+        return "ok"
+    if kind == "ambient":
+        return "ok" if paused else "cast"
+    if kind == "other":
+        return "ok" if paused else "pause"
+    return "ok"                                       # 앱 없음(홈 화면 등): 사람이 쓰는 중일 수 있어 건드리지 않음
+
+
+def my_ip(peer):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect((peer, 8009)); return s.getsockname()[0]
+    finally:
+        s.close()
+
+
+def tv_vis():
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:%d/api/tvvis" % PORT, timeout=5) as r:
+            return json.load(r)
+    except Exception:
+        return None
+
+
+def find_tv():
+    cc, br = pychromecast.get_listed_chromecasts(friendly_names=[NAME], timeout=10)
+    return (cc[0] if cc else None), br
+
+
+def cast(tv, why):
+    """캐스트하고 시각을 돌려줌."""
+    url = os.environ.get("HOME_DASH_URL") or "http://%s:%d/" % (my_ip(tv.cast_info.host), PORT)
+    url += ("&" if "?" in url else "?") + "v=%d" % time.time()     # 매번 새 주소 → 페이지를 확실히 새로 읽음
+    if tv.status and tv.status.app_id:
+        tv.quit_app(); time.sleep(4)
+    d = DashCastController(); tv.register_handler(d)
+    d.load_url(url, force=True)
+    time.sleep(10)                                   # DashCast가 뜬 뒤에 주소를 보냄 → 바로 끊으면 로고에서 멈춤(12-03)
+    log("%s → 캐스트 %s" % (why, url))
+    return time.time()
+
+
+def main():
+    on, miss, paused, cast_ts = False, 0, False, 0
+    log("시작 (TV %r)" % NAME)
+    while True:
+        tv = br = None
+        try:
+            if os.path.exists(OFF):
+                time.sleep(EVERY); continue
+            tv, br = find_tv()
+            if not tv:
+                miss += 1
+                if on and miss >= MISS_AS_OFF:
+                    on, paused = False, False
+                    log("TV 꺼짐")
+            else:
+                miss = 0
+                tv.wait(timeout=15)
+                if not on:
+                    on = True
+                    log("TV 켜짐 (%s)" % tv.cast_info.host)
+                    time.sleep(BOOT_WAIT)
+                    st = tv.status
+                    kind = classify(st.app_id if st else None, st.display_name if st else None)
+                    if kind == "other":                # 켜자마자 다른 캐스트 앱(유튜브 캐스트 등)이 돌고 있으면 그대로
+                        paused = True; log("켜졌는데 다른 앱(%s) → 쉼" % (st.display_name if st else ""))
+                    else:
+                        cast_ts = cast(tv, "TV 켜짐"); paused = False
+                else:
+                    st = tv.status
+                    kind = classify(st.app_id if st else None, st.display_name if st else None)
+                    vis = tv_vis()
+                    act = decide(kind, vis, paused, cast_ts)
+                    if act == "cast":
+                        cast_ts = cast(tv, "화면보호기(%s %s)" % (kind, vis and vis.get("hid_idle")))
+                    elif act == "pause":
+                        paused = True; log("다른 앱(%s %s, 가려질 때 입력 %s초 전) → 쉼" % (
+                            kind, st.display_name if st else "", vis and vis.get("hid_idle")))
+                    elif act == "resume":
+                        paused = False; log("대시보드가 다시 보임 → 다시 지킴")
+        except Exception as e:
+            log("오류: %s" % e)
+        finally:
+            try:
+                if tv: tv.disconnect(timeout=5)
+            except Exception:
+                pass
+            try:
+                if br: br.stop_discovery()
+            except Exception:
+                pass
+        time.sleep(EVERY)
+
+
+if __name__ == "__main__":
+    main()

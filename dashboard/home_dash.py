@@ -12,6 +12,7 @@
 - 집 LAN(HOME_DASH_LAN, 기본 192.168.0.0/24)에서도 응답한다.
 """
 import ipaddress, json, os, sys, threading, time, urllib.request
+from urllib.parse import parse_qs
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -24,6 +25,7 @@ td.ALLOW.extend(ipaddress.ip_network(n) for n in os.environ.get("HOME_DASH_LAN",
 BLOCK = ("/api/menu", "/api/timer")              # 농막을 바꾸는 길(메뉴·타이머)
 RADIO_KEYS = ("radio", "radio_st", "radio_name", "radio_icon", "radio_prog", "radio_track", "radio_vol")
 _cabin = {"ts": 0, "v": None}
+_tv = {}                                         # 캐스트 기기 페이지의 vis·idle(초)·ts
 
 
 def fetch_cabin():
@@ -80,9 +82,18 @@ class Home(td.H):
                 except Exception as e:
                     return self._send(502, json.dumps({"error": "cabin: %s" % e}), "application/json")
             q = self.path.split("?", 1)[1] if "?" in self.path else ""
+            if self._is_cast():                    # TV 화면이 보이나(home_keep.py가 /api/tvvis로 읽음)
+                qs = parse_qs(q)
+                vis, idle = (qs.get("vis") or ["?"])[0], int((qs.get("idle") or ["0"])[0] or 0)
+                if vis == "hidden" and _tv.get("vis") != "hidden":   # 가려진 순간의 입력 없던 시간(화면보호기 판단용)
+                    _tv.update(hid_idle=idle, hid_ts=time.time())
+                _tv.update(vis=vis, idle=idle, ts=time.time(), ip=self.client_address[0])
             here = self._is_cast() or td.radio_here(self.client_address[0], q)
             s = merge(_cabin["v"], td.radio_info(), here)
             return self._send(200, json.dumps(s, ensure_ascii=False), "application/json; charset=utf-8")
+        if path == "/api/tvvis":                   # 캐스트 기기 페이지가 마지막으로 알린 화면 상태
+            return self._send(200, json.dumps(dict(_tv, age=round(time.time() - _tv["ts"]) if _tv.get("ts") else None)),
+                              "application/json")
         if path == "/radio.aac" and self._is_cast():   # tv_dash._radio는 IP·?radio=1만 봄 → 캐스트 기기는 표시를 붙여 줌
             self.path += ("&" if "?" in self.path else "?") + "radio=1"
         return super().do_GET()                    # 화면·라디오·beacon은 tv_dash 그대로(집 Pi 파일)

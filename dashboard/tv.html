@@ -532,9 +532,13 @@ function radioPoll() {
   x.send();
 }
 setInterval(radioPoll, 3000);
+// 마지막 리모컨 입력 뒤 몇 초(idle): 화면이 가려질 때 화면보호기(오래 입력 없음)인지 사람이 다른 앱을 연 것인지 가리는 데 씀(집 home_keep.py, 12-03)
+var lastInput = Date.now();
+document.addEventListener("keydown", function () { lastInput = Date.now(); }, true);
 function load() {
   var x = new XMLHttpRequest();
-  x.open("GET", "/api/status?vis=" + (document.hidden ? "hidden" : "visible") + "&t=" + Date.now() + (RADIO_FORCE ? "&radio=1" : ""));
+  x.open("GET", "/api/status?vis=" + (document.hidden ? "hidden" : "visible") + "&idle=" + Math.round((Date.now() - lastInput) / 1000) +
+         "&t=" + Date.now() + (RADIO_FORCE ? "&radio=1" : ""));
   x.timeout = 15000;
   x.onload = function () { if (x.status === 200) { try { render(JSON.parse(x.responseText)); } catch (e) { $("upd").textContent = "표시 오류: " + e; } } };
   x.onerror = x.ontimeout = function () { $("upd").textContent = "⚠ Pi 연결 안 됨 — 다시 시도 중"; $("upd").classList.add("stale"); };

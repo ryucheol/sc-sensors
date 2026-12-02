@@ -1,0 +1,18 @@
+[Unit]
+Description=Home TV: cast the dashboard when Cheol's GTV turns on, re-cast after the screensaver [user service]
+After=network-online.target home-dash.service
+
+[Service]
+WorkingDirectory=/home/ryuch/smart-cabin
+ExecStart=/home/ryuch/cast-venv/bin/python /home/ryuch/smart-cabin/dashboard/home_keep.py
+Restart=always
+RestartSec=30
+Nice=10
+
+[Install]
+WantedBy=default.target
+
+# 설치(home-pi): python3 -m venv ~/cast-venv && ~/cast-venv/bin/pip install pychromecast
+#   ln -sf ~/smart-cabin/systemd/home-keep.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now home-keep
+# 잠시 끄기: touch ~/smart-cabin/home_keep_off   (다시: rm)   기록: ~/smart-cabin/home_keep.log
