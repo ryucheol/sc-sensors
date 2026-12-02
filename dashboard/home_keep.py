@@ -31,7 +31,8 @@ MISS_AS_OFF = 3          # 3번(약 1.5분) 연속 못 찾으면 꺼짐
 BOOT_WAIT = 20           # 켜진 뒤 홈 화면이 뜰 때까지
 IDLE_MIN = 300           # 가려진 순간 입력 없던 시간이 이보다 길면 화면보호기로 봄(구글 TV 화면보호기 기본 10분 이상)
 DASHCAST = "84912283"
-CLOCK_URL = os.environ.get("HOME_CLOCK_URL", "https://clock-cdafab.gitlab.io/")   # 사용자 시계(tv_cast.py PAGES['clock'])
+# 사용자 시계(clock-cdafab.gitlab.io)를 home_dash가 중계한 것(/clock/) — 확인 길게 = 모드 바꾸기가 붙음, 처음 뜨는 것도 빠름
+CLOCK_URL = os.environ.get("HOME_CLOCK_URL")
 AMBIENT_IDS = {"E8C28D3C"}
 AMBIENT_WORDS = ("backdrop", "ambient", "screensaver", "화면 보호", "앰비언트")
 
@@ -188,7 +189,8 @@ def cast_clock():
         if not tv:
             log("시계: TV를 찾지 못함"); return 2
         tv.wait(timeout=15)
-        cast(tv, "리모컨 확인 → 시계", CLOCK_URL)
+        url = CLOCK_URL or "http://%s:%d/clock/" % (my_ip(tv.cast_info.host), PORT)
+        cast(tv, "리모컨 확인 → 시계", url)
         return 0
     finally:
         try: tv and tv.disconnect(timeout=5)

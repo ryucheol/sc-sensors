@@ -21,6 +21,83 @@ import tv_dash as td  # noqa: E402
 CABIN = os.environ.get("CABIN_DASH", "http://100.119.0.27:8080").rstrip("/")
 PORT = int(os.environ.get("HOME_DASH_PORT", "8080"))
 REFRESH_S = 30
+CLOCK_ORIGIN = "https://clock-cdafab.gitlab.io"
+CLOCK_PAGE_S = 600                               # 시계 index.html 은 10분 간직(배포가 바뀌면 그 뒤 새 파일로)
+_clk = {}                                        # 경로 → (받은 시각, 내용, 형식). assets/ 는 해시 이름이라 영구
+_clk_lock = threading.Lock()
+
+
+def _clock_fetch(sub):
+    with urllib.request.urlopen(CLOCK_ORIGIN + sub, timeout=30) as r:
+        v = (time.time(), r.read(), r.headers.get("Content-Type", "application/octet-stream"))
+    with _clk_lock:
+        _clk[sub] = v
+    return v
+
+
+def clock_get(sub):
+    """GitLab 시계 파일(캐시). GitLab이 파일마다 1~5초 걸려서(12-03) TV가 새로 읽을 때마다 기다리지 않게.
+    index.html 이 오래됐으면 옛것을 바로 주고 뒤에서 새로 받음. 처음 받는 index는 그 안의 assets 도 미리 받아 둠."""
+    with _clk_lock:
+        v = _clk.get(sub)
+    if v and (sub.startswith("/assets/") or time.time() - v[0] < CLOCK_PAGE_S):
+        return v[1], v[2]
+    if v:                                          # 오래된 index: 그대로 주고 새로 받기
+        threading.Thread(target=_clock_warm, daemon=True).start()
+        return v[1], v[2]
+    v = _clock_fetch(sub)
+    if sub == "/index.html":
+        threading.Thread(target=_clock_warm, args=(v[1],), daemon=True).start()
+    return v[1], v[2]
+
+
+def _clock_warm(page=None):
+    """index.html 과 그 안의 ./assets/* (+ 뉴스 워커 등 번들 안의 assets 이름) 를 미리 받아 둠."""
+    import re
+    try:
+        if page is None:
+            page = _clock_fetch("/index.html")[1]
+        names = set(re.findall(rb'\./assets/([\w.-]+)', page))
+        for n in list(names):
+            sub = "/assets/" + n.decode()
+            with _clk_lock:
+                have = sub in _clk
+            body = _clk[sub][1] if have else _clock_fetch(sub)[1]
+            if sub.endswith(".js"):
+                names |= set(re.findall(rb'assets/([\w-]+\.(?:js|css|woff2?|png|svg|json))', body))
+        for n in names:
+            sub = "/assets/" + n.decode()
+            with _clk_lock:
+                have = sub in _clk
+            if not have:
+                try: _clock_fetch(sub)
+                except Exception: pass
+    except Exception:
+        pass
+
+
+def clock_page(body):
+    """(순수) 시계 index.html 고치기: 키 처리 덧붙임 + 구글 글꼴 CSS를 막지 않게(처음 뜰 때 38초 멈춤, 12-03)."""
+    body = body.replace(b"<head>", b"<head>" + CLOCK_PROBE.encode(), 1)
+    return body.replace(b'rel="stylesheet">', b'rel="stylesheet" media="print" onload="this.media=\'all\'">', 1) \
+        if b"fonts.googleapis.com" in body else body
+# 집 TV용 시계 덧붙임(12-03): 리모컨 확인 길게(0.7초) = 모드 바꾸기 night → day → red.
+# 시계 앱은 확인 길게 = 잠자기/깨우기이고 모드는 화면 버튼으로만 바뀜(리모컨으로 못 누름) → 앱보다 먼저 키를 받아
+# theme_mode를 바꿔 저장하고 새로 읽는다. auto_mode_applied_at도 지금으로 → 앱의 자동 모드가 바로 되돌리지 않게.
+# 짧게는 그대로 앱에(뉴스 읽기).
+# TV(Chromecast)는 위치를 못 줘서 시계가 실패를 기다렸다 기본 위치로 날씨를 받음(약 5초) → 집 위치를 바로 줌.
+HOME_LAT, HOME_LON = (float(x) for x in os.environ.get("HOME_LATLON", "36.3504,127.3845").split(","))   # 시계 기본값(대전)
+CLOCK_PROBE = ("<script>(function(){try{var P={coords:{latitude:%s,longitude:%s,accuracy:1000},timestamp:Date.now()};"
+               "Object.defineProperty(navigator,'geolocation',{configurable:true,value:{"
+               "getCurrentPosition:function(ok){setTimeout(function(){P.timestamp=Date.now();ok(P)},0)},"
+               "watchPosition:function(ok){setTimeout(function(){ok(P)},0);return 1},clearWatch:function(){}}})}catch(x){}})();"
+               "(function(){var M=['night','day','red'],t=0,done=false;" % (HOME_LAT, HOME_LON) +
+               "window.addEventListener('keydown',function(e){if(e.key!=='Enter')return;if(!t){t=Date.now();done=false}"
+               "if(done){e.stopImmediatePropagation();e.preventDefault();return}"
+               "if(Date.now()-t>=700){done=true;e.stopImmediatePropagation();e.preventDefault();"
+               "try{var c=localStorage.getItem('theme_mode');localStorage.setItem('theme_mode',M[(M.indexOf(c)+1)%M.length]);"
+               "localStorage.setItem('auto_mode_applied_at',String(Date.now()))}catch(x){}location.reload()}},true);"
+               "window.addEventListener('keyup',function(e){if(e.key!=='Enter')return;if(done){e.stopImmediatePropagation();e.preventDefault()}t=0},true)})()</script>")
 CAST_PY = os.path.expanduser(os.environ.get("CAST_PY", "~/cast-venv/bin/python"))
 td.ALLOW.extend(ipaddress.ip_network(n) for n in os.environ.get("HOME_DASH_LAN", "192.168.0.0/24").split(","))
 BLOCK = ("/api/menu", "/api/timer")              # 농막을 바꾸는 길(메뉴·타이머)
@@ -105,9 +182,32 @@ class Home(td.H):
                 return self._send(200, json.dumps({"ok": True}), "application/json")
             except OSError as e:
                 return self._send(500, json.dumps({"ok": False, "error": str(e)}), "application/json")
+        if path == "/clock" or path.startswith("/clock/"):   # 시계 중계(확인 길게 = 모드, 위 CLOCK_PROBE)
+            return self._clock(path[len("/clock"):] or "/")
         if path == "/radio.aac" and self._is_cast():   # tv_dash._radio는 IP·?radio=1만 봄 → 캐스트 기기는 표시를 붙여 줌
             self.path += ("&" if "?" in self.path else "?") + "radio=1"
         return super().do_GET()                    # 화면·라디오·beacon은 tv_dash 그대로(집 Pi 파일)
+
+    def _clock(self, sub):
+        if sub == "/":
+            sub = "/index.html"
+        try:
+            body, ct = clock_get(sub)
+        except Exception as e:
+            return self._send(502, "clock: %s" % e, "text/plain; charset=utf-8")
+        if sub == "/index.html":
+            body = clock_page(body)
+            return self._send(200, body, ct)
+        b = body
+        self.send_response(200)
+        self.send_header("Content-Type", ct)
+        self.send_header("Content-Length", str(len(b)))
+        if sub.startswith("/assets/"):             # 이름에 해시 → 안 바뀜: TV도 오래 간직
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+        else:
+            self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(b)
 
     def do_POST(self):
         return self._send(405, "read-only", "text/plain; charset=utf-8")
