@@ -6,6 +6,8 @@
 - 화면(tv.html)은 이 저장소의 것을 그대로 보낸다.
 - /api/status: 농막 Pi(CABIN_DASH, 기본 http://100.119.0.27:8080)의 상태를 30초마다 미리 받아 두고 바로 준다
   (DERP 중계라 왕복 0.1초·응답 1초 넘게 걸림 → TV가 기다리지 않게). 라디오 칸만 집 상태로 바꿔 넣는다.
+  미리 받기는 최근 ACTIVE_S(5분) 안에 화면이 /api/status 를 물었을 때만 — 아무도 안 볼 때 농막 LTE를 쓰지 않게(12-03).
+  오래 쉰 뒤 첫 요청은 옛 값을 바로 주고 곧바로 새로 받는다(다음 몇 초 안의 요청부터 새 값).
 - 라디오(/radio.aac, /api/radio*)는 tv_dash.py 코드를 그대로 쓰되 집 Pi의 tv_radio_on/tv_radio_last 를 본다.
   농막 LTE를 쓰지 않는다. 소리는 캐스트 기기(User-Agent CrKey)와 주소 뒤 ?radio=1 로 연 기기에서만.
 - 히터·메뉴를 바꾸는 요청(/api/menu*, /api/timer/ack, POST 전부)은 받지 않는다(집 TV에서 농막을 건드리지 않게).
@@ -21,6 +23,7 @@ import tv_dash as td  # noqa: E402
 CABIN = os.environ.get("CABIN_DASH", "http://100.119.0.27:8080").rstrip("/")
 PORT = int(os.environ.get("HOME_DASH_PORT", "8080"))
 REFRESH_S = 30
+ACTIVE_S = int(os.environ.get("HOME_DASH_ACTIVE_S", "300"))   # 마지막 화면 요청 뒤 이만큼만 농막 상태를 미리 받음
 CLOCK_ORIGIN = "https://clock-cdafab.gitlab.io"
 CLOCK_PAGE_S = 600
 # 뉴스: 시계는 사용자 Cloudflare 워커를 거치는데 워커가 Origin을 clock-cdafab.gitlab.io 만 허락(12-03) → home-pi 사본은
@@ -106,7 +109,8 @@ CAST_PY = os.path.expanduser(os.environ.get("CAST_PY", "~/cast-venv/bin/python")
 td.ALLOW.extend(ipaddress.ip_network(n) for n in os.environ.get("HOME_DASH_LAN", "192.168.0.0/24").split(","))
 BLOCK = ("/api/menu", "/api/timer")              # 농막을 바꾸는 길(메뉴·타이머)
 RADIO_KEYS = ("radio", "radio_st", "radio_name", "radio_icon", "radio_prog", "radio_track", "radio_vol")
-_cabin = {"ts": 0, "v": None}
+_cabin = {"ts": 0, "v": None, "asked": 0.0}     # asked: 마지막 /api/status 요청 시각
+_wake = threading.Event()
 _tv = {}                                         # 캐스트 기기 페이지의 vis·idle(초)·ts
 
 
@@ -115,13 +119,20 @@ def fetch_cabin():
         return json.load(r)
 
 
+def should_fetch(now, asked, ts):
+    """(순수) 미리 받기를 할 때인가: 최근 ACTIVE_S 안에 화면 요청이 있었고 받은 지 REFRESH_S가 지났음."""
+    return now - asked < ACTIVE_S and now - ts >= REFRESH_S
+
+
 def refresher():
     while True:
-        try:
-            _cabin["v"] = fetch_cabin(); _cabin["ts"] = time.time()
-        except Exception:
-            pass                                   # 못 받으면 이전 값 유지
-        time.sleep(REFRESH_S)
+        if should_fetch(time.time(), _cabin["asked"], _cabin["ts"]):
+            try:
+                _cabin["v"] = fetch_cabin()
+            except Exception:
+                pass                               # 못 받으면 이전 값 유지
+            _cabin["ts"] = time.time()             # 실패해도 REFRESH_S 뒤에 다시(농막이 안 될 때 계속 두드리지 않게)
+        _wake.wait(REFRESH_S); _wake.clear()
 
 
 def is_cast(ua):
@@ -142,8 +153,9 @@ def merge(cabin, radio, here):
 class Home(td.H):
     server_version = "homedash/1"
 
-    def log_message(self, fmt, *a):            # 라디오 요청만 남김(소리·리모컨 진단, *.log는 gitignore)
-        if self.path.startswith(("/radio.aac", "/api/radio/")):
+    def log_message(self, fmt, *a):            # 라디오·시계 요청만 남김(소리·리모컨 진단, *.log는 gitignore)
+        p = self.path.split("?")[0]
+        if p.startswith(("/radio.aac", "/api/radio/", "/api/screen")) or p in ("/clock", "/clock/", "/clock/index.html"):
             try:
                 with open(os.path.join(td.BASE, "home_dash.log"), "a", encoding="utf-8") as f:
                     f.write("%s %s %s\n" % (time.strftime("%m-%d %H:%M:%S"), self.client_address[0], fmt % a))
@@ -160,6 +172,9 @@ class Home(td.H):
         if path.startswith(BLOCK):
             return self._send(404, "not here", "text/plain; charset=utf-8")
         if path == "/api/status":
+            _cabin["asked"] = time.time()
+            if time.time() - _cabin["ts"] >= REFRESH_S:   # 쉬다가 다시 보기 시작: 미리 받기를 바로 깨움
+                _wake.set()
             if _cabin["v"] is None:
                 try: _cabin["v"] = fetch_cabin(); _cabin["ts"] = time.time()
                 except Exception as e:

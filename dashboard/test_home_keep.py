@@ -8,8 +8,8 @@ sys.modules["pychromecast.controllers.dashcast"].DashCastController = object
 import home_keep as hk  # noqa: E402
 
 
-def vis(v, hid_idle=0, hid_ts=1000, age=5):
-    return {"vis": v, "hid_idle": hid_idle, "hid_ts": hid_ts, "age": age}
+def vis(v, hid_idle=0, hid_ts=1000, age=5, ts=1000):
+    return {"vis": v, "hid_idle": hid_idle, "hid_ts": hid_ts, "age": age, "ts": ts}
 
 
 class Decide(unittest.TestCase):
@@ -25,6 +25,11 @@ class Decide(unittest.TestCase):
 
     def test_hidden_from_our_own_recast_ignored(self):
         self.assertEqual(hk.decide("dash", vis("hidden", hid_idle=3, hid_ts=1005), False, cast_ts=1000), "ok")
+
+    def test_visible_from_before_clock_does_not_resume(self):
+        # 시계를 띄운 뒤(cast_ts=시계 시각) 옛 대시보드의 '보임' 보고로 쉼을 풀면 안 됨
+        self.assertEqual(hk.decide("dash", vis("visible", ts=1005), True, cast_ts=1000), "ok")
+        self.assertEqual(hk.decide("dash", vis("visible", ts=1100), True, cast_ts=1000), "resume")
 
     def test_stale_report_ignored(self):
         self.assertEqual(hk.decide("dash", vis("hidden", hid_idle=700, age=500), False), "ok")
@@ -53,6 +58,22 @@ class TurnedOn(unittest.TestCase):
 
     def test_standby_is_not_on(self):
         self.assertFalse(hk.turned_on(False, True))
+
+
+class DashRefresh(unittest.TestCase):
+    """home_dash.should_fetch — 아무도 안 볼 때 농막 LTE를 쓰지 않음(12-03)."""
+    def setUp(self):
+        import home_dash
+        self.f = home_dash.should_fetch
+
+    def test_watching_and_due(self):
+        self.assertTrue(self.f(1000, asked=990, ts=960))
+
+    def test_watching_but_fresh(self):
+        self.assertFalse(self.f(1000, asked=990, ts=980))
+
+    def test_nobody_watching(self):
+        self.assertFalse(self.f(1000, asked=600, ts=0))
 
 
 if __name__ == "__main__":

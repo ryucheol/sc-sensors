@@ -12,7 +12,9 @@
   - 다른 캐스트 앱(유튜브 캐스트 등)이면 → '쉼'.
   '쉼'은 TV를 껐다 켜거나 대시보드 페이지가 다시 보이면 풀린다.
 끄기: 표시 파일 home_keep_off 가 있으면 아무것도 안 한다.
-시계: home_keep.py --clock — 밤 시계로 바꿈(대시보드에서 리모컨 확인 짧게). 대시보드가 가려지며 '쉼'이 되어 지키기를 멈춤.  기록: home_keep.log
+시계: home_keep.py --clock — 밤 시계로 바꿈(대시보드에서 리모컨 확인 짧게). 표시 파일 home_keep_clock(시각)을 남겨
+  지키는 쪽이 바로 '쉼'이 됨 — 시계 페이지는 화면 상태를 알리지 않아서, 그대로 두면 화면보호기 뒤 대시보드로 되돌림(12-03).
+  기록: home_keep.log
 DashCast가 이미 떠 있을 때 다시 load_url하면 옛 페이지가 남아서(12-03) 먼저 quit_app 한다.
 """
 import json, os, socket, sys, time, urllib.request
@@ -27,6 +29,8 @@ NAME = os.environ.get("HOME_TV_NAME", "Cheol's GTV")
 TV_HOST = os.environ.get("HOME_TV_HOST")   # 고정 주소가 있으면(구글 TV는 와이파이 MAC을 무작위로 바꿔 .125/.155를 오감, 12-03)
 PORT = int(os.environ.get("HOME_DASH_PORT", "8080"))
 OFF = os.path.join(BASE, "home_keep_off")
+CLOCK_MARK = os.path.join(BASE, "home_keep_clock")  # --clock 이 남기는 시각 → 지키는 쪽 '쉼'
+CLOCK_AGAIN = 30         # 이 안에 또 누르면(두 번 눌림) 무시
 LOG = os.path.join(BASE, "home_keep.log")
 EVERY = 10
 MISS_AS_OFF = 6          # 6번(약 1~2분) 연속 못 찾으면 꺼짐 — TV 와이파이가 10~20초씩 끊기기도 해서(12-03 02:00)
@@ -62,14 +66,14 @@ def classify(app_id, name):
 def decide(kind, vis, paused, cast_ts=0):
     """(순수) 켜져 있는 TV에서 할 일 → 'cast' | 'pause' | 'resume' | 'ok'.
     vis: None(모름) 또는 home_dash /api/tvvis 내용(dict: vis, hid_idle, hid_ts, age).
-    cast_ts: 마지막으로 캐스트한 시각 — 그 직후 옛 페이지가 닫히며 알린 '가려짐'은 무시."""
+    cast_ts: 마지막으로 캐스트한 시각(시계 포함) — 그 직후 옛 페이지가 닫히며 알린 '가려짐'·'보임'은 무시."""
     if kind == "dash":
         fresh = vis and vis.get("age") is not None and vis["age"] < 90
         if fresh and vis.get("vis") == "hidden" and (vis.get("hid_ts") or 0) > cast_ts + 15:
             if paused:
                 return "ok"
             return "cast" if (vis.get("hid_idle") or 0) >= IDLE_MIN else "pause"
-        if fresh and vis.get("vis") == "visible" and paused:
+        if fresh and vis.get("vis") == "visible" and paused and (vis.get("ts") or 0) > cast_ts + 15:
             return "resume"
         return "ok"
     if kind == "ambient":
@@ -139,7 +143,7 @@ def turned_on(was_on, standby):
 
 def main():
     on, miss, paused, cast_ts, host, info = False, 0, False, 0, None, None
-    first = True
+    first, clock_seen = True, clock_mark()
     log("시작 (TV %r)" % NAME)
     while True:
         tv = br = None
@@ -147,6 +151,11 @@ def main():
             if os.path.exists(OFF):
                 time.sleep(EVERY); continue
             host = host or TV_HOST
+            ck = clock_mark()
+            if ck > clock_seen:                        # 리모컨으로 시계를 띄움 → 대시보드로 되돌리지 않게 쉼
+                clock_seen, cast_ts = ck, max(cast_ts, ck)
+                if not paused:
+                    paused = True; log("시계를 띄움 → 쉼(TV를 껐다 켜면 대시보드)")
             if host and info and reachable(host, timeout=5):
                 tv = connect(host, info)
             else:
@@ -208,20 +217,63 @@ def main():
         time.sleep(EVERY)
 
 
-def cast_clock():
-    """밤 시계로 바꿈(집 대시보드에서 리모컨 확인 짧게 → home_dash가 실행). 끝나면 0."""
-    tv, br = find_tv()
+def clock_mark():
     try:
-        if not tv:
-            log("시계: TV를 찾지 못함"); return 2
+        return float(open(CLOCK_MARK).read().strip() or 0)
+    except (OSError, ValueError):
+        return 0.0
+
+
+def tv_for_clock():
+    """시계 캐스트용 TV 연결. 페이지가 방금 알린 TV 주소(/api/tvvis ip)로 바로 → 안 되면 검색(mDNS는 자주 놓침)."""
+    v = tv_vis() or {}
+    for h in dict.fromkeys(x for x in (TV_HOST, v.get("ip")) if x):
+        if not reachable(h):                            # TV가 주소를 바꿨으면 15초 기다리지 않고 다음으로
+            continue
+        try:
+            tv = pychromecast.get_chromecast_from_host((h, 8009, None, None, None))
+            tv.wait(timeout=15)
+            return tv, None
+        except Exception as e:
+            log("시계: %s 연결 실패(%s) → 검색" % (h, e))
+    tv, br = find_tv()
+    if tv:
         tv.wait(timeout=15)
-        url = CLOCK_URL or "http://%s:%d/clock/" % (my_ip(tv.cast_info.host), PORT)
-        cast(tv, "리모컨 확인 → 시계", url)
-        return 0
+    return tv, br
+
+
+def cast_clock():
+    """밤 시계로 바꿈(집 대시보드에서 리모컨 확인 짧게 → home_dash가 실행). 끝나면 0.
+    home_dash가 출력을 버리므로 실패는 모두 home_keep.log 에 남긴다."""
+    now = time.time()
+    if now - clock_mark() < CLOCK_AGAIN:
+        log("시계: %d초 전에 이미 바꾸는 중 → 무시" % (now - clock_mark())); return 0
+    try:
+        open(CLOCK_MARK, "w").write("%d" % now)
+    except OSError:
+        pass
+    tv = br = None
+    try:
+        for n in (1, 2):
+            try:
+                tv, br = tv_for_clock()
+                if not tv:
+                    log("시계: TV를 찾지 못함"); return 2
+                url = CLOCK_URL or "http://%s:%d/clock/" % (my_ip(tv.cast_info.host), PORT)
+                cast(tv, "리모컨 확인 → 시계", url)
+                return 0
+            except Exception as e:
+                log("시계: 오류(%d번째) %s" % (n, e))
+                for f in (lambda: tv and tv.disconnect(timeout=5), lambda: br and br.stop_discovery()):
+                    try: f()
+                    except Exception: pass
+                tv = br = None
+        return 1
     finally:
         try: tv and tv.disconnect(timeout=5)
         except Exception: pass
-        br.stop_discovery()
+        try: br and br.stop_discovery()
+        except Exception: pass
 
 
 if __name__ == "__main__":
