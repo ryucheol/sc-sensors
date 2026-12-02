@@ -49,6 +49,35 @@ class Decide(unittest.TestCase):
 
 
 
+class CheckSwitch(unittest.TestCase):
+    """리모컨으로 화면을 바꾼 뒤 지켜보기(12-03 08:41 시계로 넘어가다 앱이 닫힘)."""
+    def test_app_closed_while_switching_recasts(self):
+        self.assertEqual(hk.check_switch("none", 1004, 1000, 1020), "recast")
+
+    def test_app_briefly_gone_waits(self):
+        self.assertEqual(hk.check_switch("none", 0, 1000, 1005), "wait")
+
+    def test_never_loaded_recasts(self):
+        self.assertEqual(hk.check_switch("dash", 0, 1000, 1010), "wait")
+        self.assertEqual(hk.check_switch("dash", 900, 1000, 1030), "recast")
+
+    def test_loaded_and_alive(self):
+        self.assertEqual(hk.check_switch("dash", 1004, 1000, 1030), "wait")
+        self.assertEqual(hk.check_switch("dash", 1004, 1000, 1100), "done")
+
+    def test_other_app_is_left_alone(self):
+        self.assertEqual(hk.check_switch("other", 0, 1000, 1030), "done")
+
+
+class ClockProbe(unittest.TestCase):
+    def test_long_ok_goes_to_dashboard(self):
+        import home_dash
+        page = home_dash.clock_page(b"<html><head></head></html>").decode()
+        self.assertIn("/api/screen?to=dash", page)
+        self.assertIn("n-t>=2000", page)
+        self.assertIn("theme_mode", page)
+
+
 class TurnedOn(unittest.TestCase):
     def test_on_after_off(self):
         self.assertTrue(hk.turned_on(False, False))

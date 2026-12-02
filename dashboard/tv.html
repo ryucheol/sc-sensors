@@ -650,7 +650,7 @@ load(); setInterval(load, 30000);
   }
   // 집 TV(home_dash가 ok_action=clock을 줌): 확인 짧게 = 밤 시계로 바꾸기(12-03)
   function showClock() {
-    chToast("🕰 시계로 바꾸는 중…" + '<span class="sub">돌아오려면 TV를 껐다 켜기</span>');
+    chToast("🕰 시계로 바꾸는 중…" + '<span class="sub">돌아오려면 확인 2초 길게</span>');
     var x = new XMLHttpRequest(); x.open("GET", "/api/screen?to=clock&t=" + Date.now()); x.timeout = 5000;
     x.setRequestHeader("X-TV-Dash", "1");
     // 서버가 nav를 주면 이 페이지가 바로 시계로 감(다시 캐스트하면 20초 걸림, 12-03). 없으면 서버가 캐스트(옛 방식).

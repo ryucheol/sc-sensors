@@ -98,14 +98,27 @@ CLOCK_PROBE = ("<script>(function(){try{var P={coords:{latitude:%s,longitude:%s,
                "Object.defineProperty(navigator,'geolocation',{configurable:true,value:{"
                "getCurrentPosition:function(ok){setTimeout(function(){P.timestamp=Date.now();ok(P)},0)},"
                "watchPosition:function(ok){setTimeout(function(){ok(P)},0);return 1},clearWatch:function(){}}})}catch(x){}})();"
-               "(function(){var M=['night','day','red'],t=0,done=false;" % (HOME_LAT, HOME_LON) +
-               "window.addEventListener('keydown',function(e){if(e.key!=='Enter')return;if(!t){t=Date.now();done=false}"
-               "if(done){e.stopImmediatePropagation();e.preventDefault();return}"
-               "if(Date.now()-t>=700){done=true;e.stopImmediatePropagation();e.preventDefault();"
-               "try{var c=localStorage.getItem('theme_mode');localStorage.setItem('theme_mode',M[(M.indexOf(c)+1)%M.length]);"
-               "localStorage.setItem('auto_mode_applied_at',String(Date.now()))}catch(x){}location.reload()}},true);"
-               "window.addEventListener('keyup',function(e){if(e.key!=='Enter')return;if(done){e.stopImmediatePropagation();e.preventDefault()}t=0},true)})()</script>")
+               "(function(){var M=['night','day','red'],t=0,lv=0,rt=0,tip=null;" % (HOME_LAT, HOME_LON) +
+               # lv: 0 짧게(앱에 그대로) · 1 = 0.7초(놓으면 모드) · 2 = 2초(놓으면 대시보드). 놓는 순간에 실행 —
+               # 누른 채로 대시보드로 가면 이어 오는 확인이 대시보드에서 라디오 켜기(0.8초)가 됨. keyup을 놓쳐도 0.6초 뒤 놓음으로 봄.
+               "function hint(s){if(!tip){tip=document.createElement('div');tip.style.cssText='position:fixed;left:50%;bottom:6%;"
+               "transform:translateX(-50%);z-index:2147483647;background:rgba(0,0,0,.8);color:#fff;font:600 2.6vw sans-serif;"
+               "padding:.6em 1.2em;border-radius:.6em';document.documentElement.appendChild(tip)}tip.textContent=s;"
+               "tip.style.display=s?'block':'none'}"
+               "function mode(){try{var c=localStorage.getItem('theme_mode');localStorage.setItem('theme_mode',M[(M.indexOf(c)+1)%M.length]);"
+               "localStorage.setItem('auto_mode_applied_at',String(Date.now()))}catch(x){}location.reload()}"
+               "function dash(){hint('대시보드로 가는 중…');var x=new XMLHttpRequest();x.open('GET','/api/screen?to=dash&t='+Date.now());"
+               "x.timeout=5000;x.setRequestHeader('X-TV-Dash','1');x.onload=function(){try{var r=JSON.parse(x.responseText);"
+               "if(r.nav)location.href=r.nav}catch(e){}};x.send()}"
+               "function rel(){clearTimeout(rt);var l=lv;t=0;lv=0;if(l===1){hint('');mode()}else if(l===2)dash()}"
+               "window.addEventListener('keydown',function(e){if(e.key!=='Enter')return;var n=Date.now();if(!t)t=n;"
+               "clearTimeout(rt);rt=setTimeout(rel,600);if(n-t>=700){e.stopImmediatePropagation();e.preventDefault()}"
+               "if(n-t>=2000&&lv<2){lv=2;hint('놓으면 대시보드로')}"
+               "else if(n-t>=700&&lv<1){lv=1;hint('놓으면 모드 바꾸기 · 2초 누르면 대시보드')}},true);"
+               "window.addEventListener('keyup',function(e){if(e.key!=='Enter')return;if(lv){e.stopImmediatePropagation();"
+               "e.preventDefault()}rel()},true)})()</script>")
 CLOCK_MARK = os.path.join(td.BASE, "home_keep_clock")   # home_keep.py CLOCK_MARK 와 같은 파일
+DASH_MARK = os.path.join(td.BASE, "home_keep_dash")     # home_keep.py DASH_MARK 와 같은 파일(시계 → 대시보드)
 CAST_PY = os.path.expanduser(os.environ.get("CAST_PY", "~/cast-venv/bin/python"))
 td.ALLOW.extend(ipaddress.ip_network(n) for n in os.environ.get("HOME_DASH_LAN", "192.168.0.0/24").split(","))
 BLOCK = ("/api/menu", "/api/timer")              # 농막을 바꾸는 길(메뉴·타이머)
@@ -197,9 +210,17 @@ class Home(td.H):
         if path == "/api/tvvis":                   # 캐스트 기기 페이지가 마지막으로 알린 화면 상태
             return self._send(200, json.dumps(dict(_tv, age=round(time.time() - _tv["ts"]) if _tv.get("ts") else None)),
                               "application/json")
-        if path == "/api/screen":                  # 리모컨 확인 짧게 → 밤 시계로
+        if path == "/api/screen":                  # 리모컨 확인 짧게 → 밤 시계로 · 시계에서 확인 2초 → 대시보드로
             if not td.same_origin(self.headers):
                 return self._send(403, "forbidden", "text/plain; charset=utf-8")
+            to = (parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "").get("to") or ["clock"])[0]
+            if to == "dash":                       # 시계 페이지가 스스로 대시보드로 감. home_keep에는 표시 파일로 알려
+                try:                               # '쉼'을 풀고, 대시보드가 실제로 떴는지 지켜봄(안 뜨면 캐스트)
+                    with open(DASH_MARK, "w") as f:
+                        f.write("%d" % time.time())
+                except OSError:
+                    pass
+                return self._send(200, json.dumps({"ok": True, "nav": "/?v=%d" % time.time()}), "application/json")
             if self._is_cast():                    # TV의 대시보드 페이지가 스스로 /clock/ 으로 감(바로 뜸). 다시 캐스트하면
                 try:                               # 20초 걸려서(12-03). home_keep에는 표시 파일로 알려 '쉼'(대시보드로 안 되돌림)
                     with open(CLOCK_MARK, "w") as f:

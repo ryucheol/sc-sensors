@@ -11,6 +11,8 @@
   - 캐스트 앱이 화면보호기(Backdrop)면 → 다시 캐스트(쉼이 아닐 때).
   - 다른 캐스트 앱(유튜브 캐스트 등)이면 → '쉼'.
   '쉼'은 TV를 껐다 켜거나 대시보드 페이지가 다시 보이면 풀린다.
+  리모컨으로 화면을 바꾸면(대시보드 확인 짧게 → 시계, 시계 확인 2초 → 대시보드) 90초 지켜보고, 앱이 닫혔거나
+  페이지를 안 받아 가면 캐스트로 띄움(check_switch) — 페이지가 스스로 넘어가다 DashCast가 죽기도 함(12-03 08:41).
 끄기: 표시 파일 home_keep_off 가 있으면 아무것도 안 한다.
 시계: home_keep.py --clock — 밤 시계로 바꿈(대시보드에서 리모컨 확인 짧게). 표시 파일 home_keep_clock(시각)을 남겨
   지키는 쪽이 바로 '쉼'이 됨 — 시계 페이지는 화면 상태를 알리지 않아서, 그대로 두면 화면보호기 뒤 대시보드로 되돌림(12-03).
@@ -30,7 +32,10 @@ TV_HOST = os.environ.get("HOME_TV_HOST")   # 고정 주소가 있으면(구글 T
 PORT = int(os.environ.get("HOME_DASH_PORT", "8080"))
 OFF = os.path.join(BASE, "home_keep_off")
 CLOCK_MARK = os.path.join(BASE, "home_keep_clock")  # --clock 이 남기는 시각 → 지키는 쪽 '쉼'
+DASH_MARK = os.path.join(BASE, "home_keep_dash")    # 시계에서 확인 2초 → 대시보드(home_dash가 남김) → '쉼' 풀기
 CLOCK_AGAIN = 30         # 이 안에 또 누르면(두 번 눌림) 무시
+SWITCH_WATCH = 90        # 리모컨으로 화면을 바꾼 뒤 이만큼 지켜봄 — 페이지가 스스로 넘어가다 DashCast가 죽기도 함(12-03 08:41)
+SWITCH_LOAD = 25         # 이 안에 새 페이지를 안 받아 가면 캐스트로 띄움
 LOG = os.path.join(BASE, "home_keep.log")
 EVERY = 10
 MISS_AS_OFF = 6          # 6번(약 1~2분) 연속 못 찾으면 꺼짐 — TV 와이파이가 10~20초씩 끊기기도 해서(12-03 02:00)
@@ -81,6 +86,20 @@ def decide(kind, vis, paused, cast_ts=0):
     if kind == "other":
         return "ok" if paused else "pause"
     return "ok"                                       # 앱 없음(홈 화면 등): 사람이 쓰는 중일 수 있어 건드리지 않음
+
+
+def check_switch(kind, loaded, mark, now):
+    """(순수) 리모컨으로 화면(시계·대시보드)을 바꾼 뒤 → 'wait' | 'done' | 'recast'.
+    kind: 지금 캐스트 앱(classify), loaded: 그 페이지를 받아 간 시각(없으면 0), mark: 바꾸라고 한 시각.
+    페이지가 스스로 넘어가다 앱이 닫히면(홈 화면, 12-03 08:41) 캐스트로 다시 띄운다."""
+    age = now - mark
+    if kind in ("other", "ambient"):
+        return "done"                                 # 사람이 다른 것을 띄움 → 맡김
+    if kind == "none":
+        return "recast" if age >= 15 else "wait"      # 넘어가는 중에 앱이 닫힘(캐스트로 바꿀 때 앱이 잠깐 없음 ~10초)
+    if loaded <= mark:
+        return "recast" if age >= SWITCH_LOAD else "wait"
+    return "done" if age >= SWITCH_WATCH else "wait"
 
 
 def my_ip(peer):
@@ -159,7 +178,8 @@ def turned_on(was_on, standby):
 
 def main():
     on, miss, paused, cast_ts, host, info = False, 0, False, 0, None, None
-    first, clock_seen = True, clock_mark()
+    first, clock_seen, dash_seen = True, clock_mark(), clock_mark(DASH_MARK)
+    pending = None                                       # (페이지 'clock'|'dash', 바꾸라고 한 시각) — check_switch로 지켜봄
     log("시작 (TV %r)" % NAME)
     while True:
         tv = br = None
@@ -170,8 +190,13 @@ def main():
             ck = clock_mark()
             if ck > clock_seen:                        # 리모컨으로 시계를 띄움 → 대시보드로 되돌리지 않게 쉼
                 clock_seen, cast_ts = ck, max(cast_ts, ck)
+                pending = ("clock", ck)
                 if not paused:
-                    paused = True; log("시계를 띄움 → 쉼(TV를 껐다 켜면 대시보드)")
+                    paused = True; log("시계를 띄움 → 쉼(확인 2초 길게 또는 TV를 껐다 켜면 대시보드)")
+            dk = clock_mark(DASH_MARK)
+            if dk > dash_seen:                         # 시계에서 확인 2초 → 대시보드로 → 다시 지킴
+                dash_seen, cast_ts, pending = dk, max(cast_ts, dk), ("dash", dk)
+                paused = False; log("시계 → 대시보드(리모컨) → 다시 지킴")
             if host and info and reachable(host, timeout=5):
                 tv = connect(host, info)
             else:
@@ -193,15 +218,16 @@ def main():
                         on = False; log("TV 대기(standby)")
                 elif turned_on(on, standby):
                     why = "TV 켜짐"
-                    on, paused = True, False
+                    on, paused, pending = True, False, None
                     log("%s (%s)" % (why, ci.host))
                     if not first:
                         time.sleep(BOOT_WAIT)          # 홈 화면이 뜰 때까지
                     st = tv.status
                     kind = classify(st.app_id if st else None, st.display_name if st else None)
                     v = tv_vis()
-                    if first and kind == "dash" and v and v.get("vis") == "visible" and (v.get("age") or 999) < 90:
-                        log("대시보드가 이미 떠 있음 → 그대로")   # 서비스 재시작 때 쓸데없이 다시 캐스트하지 않게
+                    if first and kind == "dash":       # 서비스 재시작: 떠 있는 대시보드·시계를 덮지 않음(12-03 08:40 시계를 덮음)
+                        paused = clock_seen > dash_seen        # 마지막 리모컨 전환이 시계였으면 시계를 지킴(쉼)
+                        log("DashCast가 이미 떠 있음(%s) → 그대로" % ("시계, 쉼" if paused else "대시보드"))
                     elif kind == "other":              # 켜자마자 다른 캐스트 앱(유튜브 캐스트 등)이 돌고 있으면 그대로
                         paused = True; log("켜졌는데 다른 앱(%s) → 쉼" % (st.display_name if st else ""))
                     else:
@@ -210,6 +236,15 @@ def main():
                     kind = classify(st.app_id if st else None, st.display_name if st else None)
                     vis = tv_vis()
                     act = decide(kind, vis, paused, cast_ts)
+                    if pending:
+                        page, mark = pending
+                        sw = check_switch(kind, ((vis or {}).get("loaded") or {}).get(page) or 0, mark, time.time())
+                        if sw != "wait":
+                            pending = None
+                        if sw == "recast":
+                            url = (CLOCK_URL or "http://%s:%d/clock/" % (my_ip(ci.host), PORT)) if page == "clock" else None
+                            cast_ts = cast(tv, "%s로 안 넘어감(%s) → 캐스트" % ("시계" if page == "clock" else "대시보드", kind), url)
+                            act = "ok"
                     if act == "cast":
                         cast_ts = cast(tv, "화면보호기(%s %s)" % (kind, vis and vis.get("hid_idle")))
                     elif act == "pause":
@@ -233,9 +268,9 @@ def main():
         time.sleep(EVERY)
 
 
-def clock_mark():
+def clock_mark(path=CLOCK_MARK):
     try:
-        return float(open(CLOCK_MARK).read().strip() or 0)
+        return float(open(path).read().strip() or 0)
     except (OSError, ValueError):
         return 0.0
 
