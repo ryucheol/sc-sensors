@@ -2,8 +2,9 @@
 """집 TV(Cheol's GTV, Chromecast HD) 대시보드 자동 캐스트 — user 서비스 home-keep, ~/cast-venv/bin/python.
 
 집 TV는 ADB가 없어서(농막 tv_keep.py처럼 화면보호기를 키로 막지 못함) 캐스트 상태와 페이지가 알린 화면 상태로 판단한다.
-30초마다:
-  - TV가 네트워크에 안 보이면(3번 연속) '꺼짐'. 꺼짐 → 켜짐이면 20초 기다렸다 캐스트.
+10초마다(알던 주소로 바로 연결, 안 되면 검색):
+  - TV가 2번 연속 안 보이거나 대기(standby)면 '꺼짐'. 꺼짐 → 켜짐, 또는 주소가 바뀜(다시 부팅)이면
+    20초 기다렸다 캐스트하고 '쉼'도 푼다.
   - DashCast인데 페이지가 가려짐(home_dash /api/tvvis):
       가려진 순간 리모컨 입력이 IDLE_MIN초 넘게 없었으면 → 화면보호기 → 다시 캐스트.
       입력 직후 가려졌으면 → 사람이 다른 앱(유튜브 등)을 연 것 → '쉼'.
@@ -26,8 +27,8 @@ NAME = os.environ.get("HOME_TV_NAME", "Cheol's GTV")
 PORT = int(os.environ.get("HOME_DASH_PORT", "8080"))
 OFF = os.path.join(BASE, "home_keep_off")
 LOG = os.path.join(BASE, "home_keep.log")
-EVERY = 30
-MISS_AS_OFF = 3          # 3번(약 1.5분) 연속 못 찾으면 꺼짐
+EVERY = 10
+MISS_AS_OFF = 2          # 2번(약 20~40초) 연속 못 찾으면 꺼짐 — 켜고 끄기를 놓치지 않게(12-03)
 BOOT_WAIT = 20           # 켜진 뒤 홈 화면이 뜰 때까지
 IDLE_MIN = 300           # 가려진 순간 입력 없던 시간이 이보다 길면 화면보호기로 봄(구글 TV 화면보호기 기본 10분 이상)
 DASHCAST = "84912283"
@@ -62,7 +63,7 @@ def decide(kind, vis, paused, cast_ts=0):
     vis: None(모름) 또는 home_dash /api/tvvis 내용(dict: vis, hid_idle, hid_ts, age).
     cast_ts: 마지막으로 캐스트한 시각 — 그 직후 옛 페이지가 닫히며 알린 '가려짐'은 무시."""
     if kind == "dash":
-        fresh = vis and vis.get("age") is not None and vis["age"] < 3 * EVERY
+        fresh = vis and vis.get("age") is not None and vis["age"] < 90
         if fresh and vis.get("vis") == "hidden" and (vis.get("hid_ts") or 0) > cast_ts + 15:
             if paused:
                 return "ok"
@@ -124,40 +125,62 @@ def cast(tv, why, url=None):
     return time.time()
 
 
+def connect(host, info):
+    """알던 주소로 바로 연결(검색 mDNS가 자주 놓쳐서). info = (uuid, model, name)."""
+    return pychromecast.get_chromecast_from_host((host, 8009, info[0], info[1], info[2]))
+
+
+def turned_on(was_on, old_host, new_host, standby):
+    """(순수) 이번에 본 TV가 '방금 켜짐'인가. 꺼졌다 보임 · 주소가 바뀜(다시 부팅 → DHCP 새 주소, 12-03) · 대기에서 깨어남."""
+    if standby:
+        return False
+    return (not was_on) or (old_host is not None and new_host != old_host)
+
+
 def main():
-    on, miss, paused, cast_ts, host = False, 0, False, 0, None
+    on, miss, paused, cast_ts, host, info = False, 0, False, 0, None, None
+    first = True
     log("시작 (TV %r)" % NAME)
     while True:
         tv = br = None
         try:
             if os.path.exists(OFF):
                 time.sleep(EVERY); continue
-            tv, br = find_tv()
-            if not tv and reachable(host):
-                pass                                  # 검색만 놓침 — 켜진 그대로
-            elif not tv:
+            if host and info and reachable(host):
+                tv = connect(host, info)
+            else:
+                tv, br = find_tv()
+            if not tv:
                 miss += 1
                 if on and miss >= MISS_AS_OFF:
-                    on, paused = False, False
-                    log("TV 꺼짐")
+                    on = False
+                    log("TV 꺼짐 (%s)" % host)
             else:
-                miss = 0; host = tv.cast_info.host
+                miss = 0
+                ci = tv.cast_info
+                info = (ci.uuid, ci.model_name, ci.friendly_name)
                 tv.wait(timeout=15)
-                if not on:
-                    on = True
-                    log("TV 켜짐 (%s)" % tv.cast_info.host)
-                    time.sleep(BOOT_WAIT)
+                st = tv.status
+                standby = bool(st and st.is_stand_by)
+                if standby:
+                    if on:
+                        on = False; log("TV 대기(standby)")
+                elif turned_on(on, host, ci.host, standby):
+                    why = "TV 켜짐" if not on else "TV 다시 부팅(주소 %s → %s)" % (host, ci.host)
+                    on, paused = True, False
+                    log("%s (%s)" % (why, ci.host))
+                    if not first:
+                        time.sleep(BOOT_WAIT)          # 홈 화면이 뜰 때까지
                     st = tv.status
                     kind = classify(st.app_id if st else None, st.display_name if st else None)
                     v = tv_vis()
-                    if kind == "dash" and v and v.get("vis") == "visible" and (v.get("age") or 999) < 3 * EVERY:
+                    if first and kind == "dash" and v and v.get("vis") == "visible" and (v.get("age") or 999) < 90:
                         log("대시보드가 이미 떠 있음 → 그대로")   # 서비스 재시작 때 쓸데없이 다시 캐스트하지 않게
                     elif kind == "other":              # 켜자마자 다른 캐스트 앱(유튜브 캐스트 등)이 돌고 있으면 그대로
                         paused = True; log("켜졌는데 다른 앱(%s) → 쉼" % (st.display_name if st else ""))
                     else:
-                        cast_ts = cast(tv, "TV 켜짐"); paused = False
+                        cast_ts = cast(tv, why)
                 else:
-                    st = tv.status
                     kind = classify(st.app_id if st else None, st.display_name if st else None)
                     vis = tv_vis()
                     act = decide(kind, vis, paused, cast_ts)
@@ -168,6 +191,8 @@ def main():
                             kind, st.display_name if st else "", vis and vis.get("hid_idle")))
                     elif act == "resume":
                         paused = False; log("대시보드가 다시 보임 → 다시 지킴")
+                host = ci.host
+                first = False
         except Exception as e:
             log("오류: %s" % e)
         finally:
