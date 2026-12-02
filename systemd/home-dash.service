@@ -15,4 +15,4 @@ WantedBy=default.target
 #   mkdir -p ~/.config/systemd/user && ln -sf ~/smart-cabin/systemd/home-dash.service ~/.config/systemd/user/
 #   systemctl --user daemon-reload && systemctl --user enable --now home-dash
 #   sudo loginctl enable-linger ryuch      # 로그인 없이 부팅 때 시작
-# 캐스트: http://192.168.0.163:8080/?radio=1 (?radio=1 = 이 기기에서 라디오 소리)
+# 캐스트: http://192.168.0.163:8080/ (캐스트 기기는 User-Agent로 알아봐 라디오 소리를 냄)
