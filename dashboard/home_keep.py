@@ -90,6 +90,16 @@ def tv_vis():
         return None
 
 
+def reachable(host, port=8009, timeout=3):
+    """TV의 캐스트 포트가 열려 있나 — 검색(mDNS)이 가끔 놓쳐서(12-03 01:12 켜진 TV를 꺼짐으로 봄) 꺼짐 판정 전에 확인."""
+    if not host:
+        return False
+    try:
+        socket.create_connection((host, port), timeout=timeout).close(); return True
+    except OSError:
+        return False
+
+
 def find_tv():
     cc, br = pychromecast.get_listed_chromecasts(friendly_names=[NAME], timeout=10)
     return (cc[0] if cc else None), br
@@ -109,7 +119,7 @@ def cast(tv, why):
 
 
 def main():
-    on, miss, paused, cast_ts = False, 0, False, 0
+    on, miss, paused, cast_ts, host = False, 0, False, 0, None
     log("시작 (TV %r)" % NAME)
     while True:
         tv = br = None
@@ -117,13 +127,15 @@ def main():
             if os.path.exists(OFF):
                 time.sleep(EVERY); continue
             tv, br = find_tv()
-            if not tv:
+            if not tv and reachable(host):
+                pass                                  # 검색만 놓침 — 켜진 그대로
+            elif not tv:
                 miss += 1
                 if on and miss >= MISS_AS_OFF:
                     on, paused = False, False
                     log("TV 꺼짐")
             else:
-                miss = 0
+                miss = 0; host = tv.cast_info.host
                 tv.wait(timeout=15)
                 if not on:
                     on = True
@@ -131,7 +143,10 @@ def main():
                     time.sleep(BOOT_WAIT)
                     st = tv.status
                     kind = classify(st.app_id if st else None, st.display_name if st else None)
-                    if kind == "other":                # 켜자마자 다른 캐스트 앱(유튜브 캐스트 등)이 돌고 있으면 그대로
+                    v = tv_vis()
+                    if kind == "dash" and v and v.get("vis") == "visible" and (v.get("age") or 999) < 3 * EVERY:
+                        log("대시보드가 이미 떠 있음 → 그대로")   # 서비스 재시작 때 쓸데없이 다시 캐스트하지 않게
+                    elif kind == "other":              # 켜자마자 다른 캐스트 앱(유튜브 캐스트 등)이 돌고 있으면 그대로
                         paused = True; log("켜졌는데 다른 앱(%s) → 쉼" % (st.display_name if st else ""))
                     else:
                         cast_ts = cast(tv, "TV 켜짐"); paused = False
