@@ -170,7 +170,6 @@ smart-cabin/
 | [docs/SENSOR_GUIDE.ko.md](docs/SENSOR_GUIDE.ko.md) · [EN](docs/SENSOR_GUIDE.md) | 센서 프로토콜(비콘·GATT)과 설계 이유 |
 | [docs/VENTILATION.ko.md](docs/VENTILATION.ko.md) | 환기 계획(화장실 이중창 외창 자리 배기 팬, 검토한 안·설치 지시·운용)과 TV 대기 데이터·전원 차단 결정 |
 | [docs/SUN_HORIZON.ko.md](docs/SUN_HORIZON.ko.md) | 지형(DEM 30 m)으로 계산한 날짜별 해 듦·직사광 끝, 서쪽 서운산(겨울)·계향산(여름) 능선 |
-| [docs/HOME_PI.ko.md](docs/HOME_PI.ko.md) | 집 Pi(`rbp-home`): 날씨 시계 갱신, 집 TV에 농막 대시보드(읽기 전용 중계), Tailscale·한글·Claude Code 설정 |
 | [HEATER.md](HEATER.md) · [OPERATIONS.md](OPERATIONS.md) · [PI_SETUP.md](PI_SETUP.md) · [NETWORK_MIGRATION.md](NETWORK_MIGRATION.md) | 제어기 내부 · 운영 · 설치 · 네트워크 전환 |
 
 ## 12. 관련 프로젝트

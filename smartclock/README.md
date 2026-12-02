@@ -51,8 +51,6 @@ Pi(농막) ──쓰기──> 구글 시트 '농막_현재' ──doGet ?q=now�
 6. 맥: `launchctl unload`가 "Unload failed: 5"를 냈고 `launchctl print`로 보니 이미 내려가 있었다. 다시 로그인하면 살아나지 않도록 plist를 `~/Documents/launchagents-off/`로 옮겼다. zsh는 명령줄 뒤 `#` 설명을 주석으로 안 받으니 붙여 넣을 때 빼고 넣을 것.
 7. cron을 빠뜨려 맥을 끈 뒤 잠시 갱신하는 컴퓨터가 없었다. `crontab -l`로 꼭 확인.
 
-집 Pi의 다른 역할(집 TV 대시보드 등)은 [docs/HOME_PI.ko.md](../docs/HOME_PI.ko.md).
-
 맥으로 되돌리려면: plist를 `~/Library/LaunchAgents/`로 다시 옮기고 `launchctl load …`. 두 대가 동시에 돌아도 겹쳐 올리지 않는다(아래).
 
 ## 설치 — 공통 (맥·Pi/리눅스·윈도우)
