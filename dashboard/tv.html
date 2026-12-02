@@ -489,8 +489,11 @@ function drawChart(rows, now) {
 }
 
 // 리모컨 CH▲ / CH▼ (키보드 PgUp / PgDn): 라디오 방송 앞 / 뒤로(꺼져 있으면 마지막 방송 켜기). 길게 눌러 반복되는 건 무시.
+// CH 버튼이 없는 구글 TV 리모컨(집 Chromecast, 12-03): 메뉴가 닫혀 있을 때 ◀ = CH▲(앞), ▶ = CH▼(뒤).
 document.addEventListener("keydown", function (e) {
-  var up = e.key === "ChannelUp" || e.key === "PageUp", down = e.key === "ChannelDown" || e.key === "PageDown";
+  var menuOpen = (document.getElementById("menu") || {}).className === "on";
+  var up = e.key === "ChannelUp" || e.key === "PageUp" || (!menuOpen && e.key === "ArrowLeft"),
+      down = e.key === "ChannelDown" || e.key === "PageDown" || (!menuOpen && e.key === "ArrowRight");
   if (!up && !down) return;
   e.preventDefault();
   if (e.repeat) return;
@@ -501,7 +504,7 @@ document.addEventListener("keydown", function (e) {
     if (x.status !== 200) return;
     try {
       var r = JSON.parse(x.responseText), name = (r.radio_icon || "📻") + " " + r.radio_num + ". " + r.radio_name;
-      chToast(name + '<span class="sub">CH▲ 앞 · ' + r.radio_num + "/" + r.radio_count + " · CH▼ 뒤 — 소리는 몇 초 뒤</span>");
+      chToast(name + '<span class="sub">◀ CH▲ 앞 · ' + r.radio_num + "/" + r.radio_count + " · CH▼ ▶ 뒤 — 소리는 몇 초 뒤</span>");
       setRadioInfo($("radioInfo"), esc(name));          // 머리줄도 곡 정보를 기다리지 않고 바로
       radioSetVol(r.radio_vol); radioSync(true, r.radio_st); load();
     } catch (err) {}
