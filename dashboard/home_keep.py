@@ -114,19 +114,35 @@ def find_tv():
     return (cc[0] if cc else None), br
 
 
+def loaded_since(kind, t0):
+    """캐스트 기기가 t0 뒤에 그 페이지(dash|clock)를 받아 갔나."""
+    v = tv_vis() or {}
+    return ((v.get("loaded") or {}).get(kind) or 0) > t0
+
+
 def cast(tv, why, url=None):
-    """캐스트하고 시각을 돌려줌. url 없으면 집 대시보드."""
+    """캐스트하고 시각을 돌려줌. url 없으면 집 대시보드.
+    DashCast가 주소를 못 받고 'Waiting for address'에 머무는 일이 있어(12-03 07:52) 페이지를 실제로 받아 갔는지
+    home_dash에서 확인하고, 안 받아 갔으면 앱을 닫고 다시 보냄(최대 3번)."""
+    kind = "clock" if url and "/clock" in url else "dash"
     if not url:
         url = os.environ.get("HOME_DASH_URL") or "http://%s:%d/" % (my_ip(tv.cast_info.host), PORT)
         url += ("&" if "?" in url else "?") + "v=%d" % time.time()     # 매번 새 주소 → 페이지를 확실히 새로 읽음
-    if tv.status and tv.status.app_id:
-        tv.quit_app(); time.sleep(4)
-    d = DashCastController(); tv.register_handler(d)
-    d.load_url(url, force=True, reload_seconds=0)
-    time.sleep(6)                                    # DashCast가 뜬 뒤에 주소를 한 번 더 → 바로 끊거나 한 번만 보내면
-    d.load_url(url, force=True, reload_seconds=0)    # 'Waiting for address'에서 멈춤(12-03)
-    time.sleep(4)
-    log("%s → 캐스트 %s" % (why, url))
+    t0 = time.time()
+    for n in range(1, 4):
+        if tv.status and tv.status.app_id:
+            tv.quit_app(); time.sleep(4)
+        d = DashCastController(); tv.register_handler(d)
+        d.load_url(url, force=True, reload_seconds=0)
+        time.sleep(6)                                    # DashCast가 뜬 뒤에 주소를 한 번 더 → 바로 끊거나 한 번만 보내면
+        d.load_url(url, force=True, reload_seconds=0)    # 'Waiting for address'에서 멈춤(12-03)
+        for _ in range(10):
+            time.sleep(1.5)
+            if loaded_since(kind, t0):
+                log("%s → 캐스트 %s%s" % (why, url, "" if n == 1 else " (%d번째에 뜸)" % n))
+                return time.time()
+        log("%s → 페이지를 안 받아 감(Waiting for address?) → 다시(%d)" % (why, n))
+    log("%s → 캐스트 실패 %s" % (why, url))
     return time.time()
 
 

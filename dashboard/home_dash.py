@@ -111,7 +111,9 @@ BLOCK = ("/api/menu", "/api/timer")              # 농막을 바꾸는 길(메�
 RADIO_KEYS = ("radio", "radio_st", "radio_name", "radio_icon", "radio_prog", "radio_track", "radio_vol")
 _cabin = {"ts": 0, "v": None, "asked": 0.0}     # asked: 마지막 /api/status 요청 시각
 _wake = threading.Event()
-_tv = {}                                         # 캐스트 기기 페이지의 vis·idle(초)·ts
+_tv = {}                                         # 캐스트 기기 페이지의 vis·idle(초)·ts, loaded: 페이지를 받아 간 시각
+DASH_PAGES = ("/", "/index.html", "/tv.html")
+CLOCK_PAGES = ("/clock", "/clock/", "/clock/index.html")
 
 
 def fetch_cabin():
@@ -171,6 +173,8 @@ class Home(td.H):
         path = self.path.split("?")[0]
         if path.startswith(BLOCK):
             return self._send(404, "not here", "text/plain; charset=utf-8")
+        if self._is_cast() and path in DASH_PAGES + CLOCK_PAGES:   # home_keep이 캐스트가 실제로 닿았나 확인(Waiting for address)
+            _tv.setdefault("loaded", {})["clock" if path in CLOCK_PAGES else "dash"] = time.time()
         if path == "/api/status":
             _cabin["asked"] = time.time()
             if time.time() - _cabin["ts"] >= REFRESH_S:   # 쉬다가 다시 보기 시작: 미리 받기를 바로 깨움
