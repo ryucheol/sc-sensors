@@ -124,6 +124,7 @@ smart-cabin/
 | `notify/lte_watch.py` | LTE 자가 복구: eth1로 인터넷 확인, 15분 실패면 동글 재시작(30분 간격·하루 8회)·텔레그램. 테스트 `cd notify && python3 -m unittest test_lte_watch` | cron 5분 |
 | `scripts/farmhut-wan-guard` | Ryufarm 기기 → LTE 차단(nftables): Shelly 상시, Home Mini·Tuya 하루/한 달 한도, `공유` 명령으로 잠깐 열기. 설치 `sudo bash scripts/install_wan_guard.sh`, 매분 `notify/wan_tick.sh` | 부팅 서비스 + cron 매분 |
 | `scripts/farmhut-dev-acct` + `notify/dev_usage.py` | 기기별 인터넷 사용량(차단 없음, nftables 계측): 회선별(동글/핫스팟 · LTE) 하루·한 달, 명령 `사용량`. 설치 `sudo bash scripts/install_dev_acct.sh` | 부팅 서비스 + cron 10분 |
+| `notify/net_log.py` | 기기별 인터넷 **접속 기록**(차단 없음): DNS 질의(언제·어떤 이름, 막힌 시도 포함) + 끝난 연결(도메인·바이트·회선), 명령 `접속 [기기] [오늘|어제]`. 설치 `sudo bash scripts/install_net_log.sh` | 서비스 `net-log` |
 | `heater/shelly_hb.sh` | Shelly 동파 가드 하트비트(제어기 살아 있을 때만) + 가드가 멈췄으면 다시 켜고 텔레그램 | cron 매분 |
 | `heater/predict_log.py` | 실내 예측 기록장: 18:05에 2노드로 내일 07시 1층·밤 최저·히터 켜짐 예측, 09:10에 `thermal_log.csv` 실측과 비교 → 시트 `농막_실내예측검증`. 기록 `predict_log.jsonl`. 테스트 `cd heater && python3 -m unittest test_predict_log` | cron 18:05 · 09:10 |
 | `lights/lights.py` | 433 MHz 전등(EV1527) 송수신·코드 기록·학습 + 다락등(Tuya) 묶음 제어, 명령 `불 켜|꺼 <등|1층|전체>`, `동파` 때 모두 끔 — [docs/LIGHTS.ko.md](docs/LIGHTS.ko.md) §16. 테스트 `cd lights && python3 -m unittest test_lights` | 명령 시 · `lights-listen` 서비스 |
