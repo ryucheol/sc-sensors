@@ -244,8 +244,8 @@ def tv_for_clock():
     """시계 캐스트용 TV 연결. 페이지가 방금 알린 TV 주소(/api/tvvis ip)로 바로 → 안 되면 검색(mDNS는 자주 놓침)."""
     v = tv_vis() or {}
     for h in dict.fromkeys(x for x in (TV_HOST, v.get("ip")) if x):
-        if not reachable(h):                            # TV가 주소를 바꿨으면 15초 기다리지 않고 다음으로
-            continue
+        if not reachable(h, timeout=8):                 # TV가 주소를 바꿨으면 15초 기다리지 않고 다음으로
+            log("시계: %s 응답 없음 → 다음" % h); continue   # (라디오가 와이파이를 쓰는 중엔 1~3초 걸림, 12-03 07:58)
         try:
             tv = pychromecast.get_chromecast_from_host((h, 8009, None, None, None))
             tv.wait(timeout=15)
@@ -274,7 +274,7 @@ def cast_clock():
             try:
                 tv, br = tv_for_clock()
                 if not tv:
-                    log("시계: TV를 찾지 못함"); return 2
+                    raise RuntimeError("TV를 찾지 못함")
                 url = CLOCK_URL or "http://%s:%d/clock/" % (my_ip(tv.cast_info.host), PORT)
                 cast(tv, "리모컨 확인 → 시계", url)
                 return 0
