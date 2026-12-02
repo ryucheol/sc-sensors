@@ -11,7 +11,7 @@
 - 히터·메뉴를 바꾸는 요청(/api/menu*, /api/timer/ack, POST 전부)은 받지 않는다(집 TV에서 농막을 건드리지 않게).
 - 집 LAN(HOME_DASH_LAN, 기본 192.168.0.0/24)에서도 응답한다.
 """
-import ipaddress, json, os, sys, threading, time, urllib.request
+import ipaddress, json, os, subprocess, sys, threading, time, urllib.request
 from urllib.parse import parse_qs
 from http.server import ThreadingHTTPServer
 
@@ -21,6 +21,7 @@ import tv_dash as td  # noqa: E402
 CABIN = os.environ.get("CABIN_DASH", "http://100.119.0.27:8080").rstrip("/")
 PORT = int(os.environ.get("HOME_DASH_PORT", "8080"))
 REFRESH_S = 30
+CAST_PY = os.path.expanduser(os.environ.get("CAST_PY", "~/cast-venv/bin/python"))
 td.ALLOW.extend(ipaddress.ip_network(n) for n in os.environ.get("HOME_DASH_LAN", "192.168.0.0/24").split(","))
 BLOCK = ("/api/menu", "/api/timer")              # 농막을 바꾸는 길(메뉴·타이머)
 RADIO_KEYS = ("radio", "radio_st", "radio_name", "radio_icon", "radio_prog", "radio_track", "radio_vol")
@@ -53,6 +54,7 @@ def merge(cabin, radio, here):
     s = {k: v for k, v in (cabin or {}).items() if k not in RADIO_KEYS}
     s.update(radio)
     s["radio_here"] = here
+    s["ok_action"] = "clock"                       # 집 TV: 확인 짧게 = 밤 시계(농막 메뉴 대신)
     return s
 
 
@@ -94,6 +96,15 @@ class Home(td.H):
         if path == "/api/tvvis":                   # 캐스트 기기 페이지가 마지막으로 알린 화면 상태
             return self._send(200, json.dumps(dict(_tv, age=round(time.time() - _tv["ts"]) if _tv.get("ts") else None)),
                               "application/json")
+        if path == "/api/screen":                  # 리모컨 확인 짧게 → 밤 시계로(캐스트는 cast-venv의 home_keep.py가)
+            if not td.same_origin(self.headers):
+                return self._send(403, "forbidden", "text/plain; charset=utf-8")
+            try:
+                subprocess.Popen([CAST_PY, os.path.join(td.HERE, "home_keep.py"), "--clock"], cwd=td.BASE,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                return self._send(200, json.dumps({"ok": True}), "application/json")
+            except OSError as e:
+                return self._send(500, json.dumps({"ok": False, "error": str(e)}), "application/json")
         if path == "/radio.aac" and self._is_cast():   # tv_dash._radio는 IP·?radio=1만 봄 → 캐스트 기기는 표시를 붙여 줌
             self.path += ("&" if "?" in self.path else "?") + "radio=1"
         return super().do_GET()                    # 화면·라디오·beacon은 tv_dash 그대로(집 Pi 파일)

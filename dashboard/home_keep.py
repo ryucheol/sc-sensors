@@ -10,7 +10,8 @@
   - 캐스트 앱이 화면보호기(Backdrop)면 → 다시 캐스트(쉼이 아닐 때).
   - 다른 캐스트 앱(유튜브 캐스트 등)이면 → '쉼'.
   '쉼'은 TV를 껐다 켜거나 대시보드 페이지가 다시 보이면 풀린다.
-끄기: 표시 파일 home_keep_off 가 있으면 아무것도 안 한다.  기록: home_keep.log
+끄기: 표시 파일 home_keep_off 가 있으면 아무것도 안 한다.
+시계: home_keep.py --clock — 밤 시계로 바꿈(대시보드에서 리모컨 확인 짧게). 대시보드가 가려지며 '쉼'이 되어 지키기를 멈춤.  기록: home_keep.log
 DashCast가 이미 떠 있을 때 다시 load_url하면 옛 페이지가 남아서(12-03) 먼저 quit_app 한다.
 """
 import json, os, socket, sys, time, urllib.request
@@ -30,6 +31,7 @@ MISS_AS_OFF = 3          # 3번(약 1.5분) 연속 못 찾으면 꺼짐
 BOOT_WAIT = 20           # 켜진 뒤 홈 화면이 뜰 때까지
 IDLE_MIN = 300           # 가려진 순간 입력 없던 시간이 이보다 길면 화면보호기로 봄(구글 TV 화면보호기 기본 10분 이상)
 DASHCAST = "84912283"
+CLOCK_URL = os.environ.get("HOME_CLOCK_URL", "https://clock-cdafab.gitlab.io/")   # 사용자 시계(tv_cast.py PAGES['clock'])
 AMBIENT_IDS = {"E8C28D3C"}
 AMBIENT_WORDS = ("backdrop", "ambient", "screensaver", "화면 보호", "앰비언트")
 
@@ -105,15 +107,18 @@ def find_tv():
     return (cc[0] if cc else None), br
 
 
-def cast(tv, why):
-    """캐스트하고 시각을 돌려줌."""
-    url = os.environ.get("HOME_DASH_URL") or "http://%s:%d/" % (my_ip(tv.cast_info.host), PORT)
-    url += ("&" if "?" in url else "?") + "v=%d" % time.time()     # 매번 새 주소 → 페이지를 확실히 새로 읽음
+def cast(tv, why, url=None):
+    """캐스트하고 시각을 돌려줌. url 없으면 집 대시보드."""
+    if not url:
+        url = os.environ.get("HOME_DASH_URL") or "http://%s:%d/" % (my_ip(tv.cast_info.host), PORT)
+        url += ("&" if "?" in url else "?") + "v=%d" % time.time()     # 매번 새 주소 → 페이지를 확실히 새로 읽음
     if tv.status and tv.status.app_id:
         tv.quit_app(); time.sleep(4)
     d = DashCastController(); tv.register_handler(d)
-    d.load_url(url, force=True)
-    time.sleep(10)                                   # DashCast가 뜬 뒤에 주소를 보냄 → 바로 끊으면 로고에서 멈춤(12-03)
+    d.load_url(url, force=True, reload_seconds=0)
+    time.sleep(6)                                    # DashCast가 뜬 뒤에 주소를 한 번 더 → 바로 끊거나 한 번만 보내면
+    d.load_url(url, force=True, reload_seconds=0)    # 'Waiting for address'에서 멈춤(12-03)
+    time.sleep(4)
     log("%s → 캐스트 %s" % (why, url))
     return time.time()
 
@@ -176,5 +181,22 @@ def main():
         time.sleep(EVERY)
 
 
+def cast_clock():
+    """밤 시계로 바꿈(집 대시보드에서 리모컨 확인 짧게 → home_dash가 실행). 끝나면 0."""
+    tv, br = find_tv()
+    try:
+        if not tv:
+            log("시계: TV를 찾지 못함"); return 2
+        tv.wait(timeout=15)
+        cast(tv, "리모컨 확인 → 시계", CLOCK_URL)
+        return 0
+    finally:
+        try: tv and tv.disconnect(timeout=5)
+        except Exception: pass
+        br.stop_discovery()
+
+
 if __name__ == "__main__":
+    if "--clock" in sys.argv:
+        sys.exit(cast_clock())
     main()
