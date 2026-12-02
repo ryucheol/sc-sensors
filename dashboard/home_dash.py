@@ -1,0 +1,77 @@
+# -*- coding: utf-8 -*-
+"""집(home-pi) TV 대시보드 서버 — 농막 데이터는 Tailscale로 가져오고, 라디오는 집 인터넷으로 직접.
+
+  python3 dashboard/home_dash.py        # 0.0.0.0:8080 (HOME_DASH_PORT)
+
+- 화면(tv.html)은 이 저장소의 것을 그대로 보낸다.
+- /api/status: 농막 Pi(CABIN_DASH, 기본 http://100.119.0.27:8080)의 상태를 30초마다 미리 받아 두고 바로 준다
+  (DERP 중계라 왕복 0.1초·응답 1초 넘게 걸림 → TV가 기다리지 않게). 라디오 칸만 집 상태로 바꿔 넣는다.
+- 라디오(/radio.aac, /api/radio*)는 tv_dash.py 코드를 그대로 쓰되 집 Pi의 tv_radio_on/tv_radio_last 를 본다.
+  농막 LTE를 쓰지 않는다. 소리는 주소 뒤 ?radio=1 로 연 기기에서만(캐스트 주소에 붙임) — 집 IP는 DHCP라 고정 못 함.
+- 히터·메뉴를 바꾸는 요청(/api/menu*, /api/timer/ack, POST 전부)은 받지 않는다(집 TV에서 농막을 건드리지 않게).
+- 집 LAN(HOME_DASH_LAN, 기본 192.168.0.0/24)에서도 응답한다.
+"""
+import ipaddress, json, os, sys, threading, time, urllib.request
+from http.server import ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tv_dash as td  # noqa: E402
+
+CABIN = os.environ.get("CABIN_DASH", "http://100.119.0.27:8080").rstrip("/")
+PORT = int(os.environ.get("HOME_DASH_PORT", "8080"))
+REFRESH_S = 30
+td.ALLOW.extend(ipaddress.ip_network(n) for n in os.environ.get("HOME_DASH_LAN", "192.168.0.0/24").split(","))
+BLOCK = ("/api/menu", "/api/timer")              # 농막을 바꾸는 길(메뉴·타이머)
+RADIO_KEYS = ("radio", "radio_st", "radio_name", "radio_icon", "radio_prog", "radio_track", "radio_vol")
+_cabin = {"ts": 0, "v": None}
+
+
+def fetch_cabin():
+    with urllib.request.urlopen(CABIN + "/api/status", timeout=30) as r:
+        return json.load(r)
+
+
+def refresher():
+    while True:
+        try:
+            _cabin["v"] = fetch_cabin(); _cabin["ts"] = time.time()
+        except Exception:
+            pass                                   # 못 받으면 이전 값 유지
+        time.sleep(REFRESH_S)
+
+
+def merge(cabin, radio, here):
+    """(순수) 농막 상태에서 라디오 칸만 집 것으로 바꾼다."""
+    s = {k: v for k, v in (cabin or {}).items() if k not in RADIO_KEYS}
+    s.update(radio)
+    s["radio_here"] = here
+    return s
+
+
+class Home(td.H):
+    server_version = "homedash/1"
+
+    def do_GET(self):
+        if not self._allowed():
+            return self._send(403, "forbidden", "text/plain; charset=utf-8")
+        path = self.path.split("?")[0]
+        if path.startswith(BLOCK):
+            return self._send(404, "not here", "text/plain; charset=utf-8")
+        if path == "/api/status":
+            if _cabin["v"] is None:
+                try: _cabin["v"] = fetch_cabin(); _cabin["ts"] = time.time()
+                except Exception as e:
+                    return self._send(502, json.dumps({"error": "cabin: %s" % e}), "application/json")
+            q = self.path.split("?", 1)[1] if "?" in self.path else ""
+            s = merge(_cabin["v"], td.radio_info(), td.radio_here(self.client_address[0], q))
+            return self._send(200, json.dumps(s, ensure_ascii=False), "application/json; charset=utf-8")
+        return super().do_GET()                    # 화면·라디오·beacon은 tv_dash 그대로(집 Pi 파일)
+
+    def do_POST(self):
+        return self._send(405, "read-only", "text/plain; charset=utf-8")
+
+
+if __name__ == "__main__":
+    threading.Thread(target=refresher, daemon=True).start()
+    ThreadingHTTPServer.allow_reuse_address = True
+    ThreadingHTTPServer(("0.0.0.0", PORT), Home).serve_forever()

@@ -1,0 +1,18 @@
+[Unit]
+Description=Home TV dashboard on home-pi (cabin data via Tailscale, radio via home internet, http://192.168.0.163:8080) [user service]
+After=network-online.target
+
+[Service]
+WorkingDirectory=/home/ryuch/smart-cabin
+ExecStart=/usr/bin/python3 /home/ryuch/smart-cabin/dashboard/home_dash.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+
+# 설치(home-pi):
+#   mkdir -p ~/.config/systemd/user && ln -sf ~/smart-cabin/systemd/home-dash.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now home-dash
+#   sudo loginctl enable-linger ryuch      # 로그인 없이 부팅 때 시작
+# 캐스트: http://192.168.0.163:8080/?radio=1 (?radio=1 = 이 기기에서 라디오 소리)
