@@ -3,6 +3,8 @@ Description=Home TV dashboard on home-pi (cabin data via Tailscale, radio via ho
 After=network-online.target
 
 [Service]
+# 집 TV 고정 주소(12-03 TV를 와이파이 하나·기기 MAC으로 바꿈). home_dash도 시계(--clock)를 띄울 때 씀
+Environment=HOME_TV_HOST=192.168.0.198
 WorkingDirectory=/home/ryuch/smart-cabin
 ExecStart=/usr/bin/python3 /home/ryuch/smart-cabin/dashboard/home_dash.py
 Restart=always
