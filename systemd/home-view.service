@@ -1,0 +1,13 @@
+[Unit]
+Description=Home TV view of the farm dashboard (read-only relay via Tailscale, home Pi only)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/smart-cabin
+Environment=FARM_DASH=http://pi:8080 PORT=8080 STATUS_TTL=60
+ExecStart=/usr/bin/python3 %h/smart-cabin/dashboard/home_view.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
