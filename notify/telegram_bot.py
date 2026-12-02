@@ -365,9 +365,10 @@ def run_forever():
     tg.send("🟢 동지집 Pi 봇 시작 (%s) — '도움'으로 명령 보기" % time.strftime("%m/%d %H:%M"),
             silent=True, key="bot_start", min_interval=3600, queue=False)
     offset = load_offset(); backoff = 5
+    ka = tg.KeepAlive()                               # 연결 재사용(12-02: 폴링마다 TLS 새로 맺어 LTE 낭비)
     while True:
         try:
-            offset = poll_once(tok, allowed, offset)
+            offset = poll_once(tok, allowed, offset, urlopen=ka)
             backoff = 5
         except Exception as e:
             msg = tg._mask(e, tok)

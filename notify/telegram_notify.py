@@ -23,7 +23,7 @@ CLI:
 원칙: 알림 때문에 히터·센서 프로그램이 멈추면 안 된다 → send()는 절대 예외를 던지지 않는다.
       토큰은 로그·오류 메시지에 찍지 않는다(***로 가림).
 """
-import os, sys, json, time, fcntl, urllib.request, urllib.parse, urllib.error
+import os, io, sys, json, time, fcntl, threading, http.client, urllib.request, urllib.parse, urllib.error
 
 BASE = os.path.expanduser(os.environ.get("SMART_CABIN_DIR", "~/smart-cabin"))
 ENV_FILE = os.path.join(BASE, "telegram.env")
@@ -95,6 +95,69 @@ def _call(tok, method, params, urlopen=None, timeout=TIMEOUT):
         raise RuntimeError(_mask("API 오류 %s %s%s" % (body.get("error_code"), body.get("description", ""),
                                                       " (retry_after %ss)" % ra if ra else ""), tok))
     return body.get("result")
+
+
+class _Resp:
+    """KeepAlive 응답(urlopen 결과처럼 with·read 지원)."""
+
+    def __init__(self, data, status):
+        self.data, self.status = data, status
+
+    def read(self):
+        return self.data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+class KeepAlive:
+    """api.telegram.org 연결 하나를 열어 두고 재사용하는 urlopen 대용(12-02).
+    봇은 50초마다 getUpdates를 부르는데, urllib은 부를 때마다 TLS 연결을 새로 맺어 LTE 데이터를 많이 썼다
+    (Pi 자체 사용량 1위, 몇 시간에 10MB). 열어 둔 연결이 서버 쪽에서 닫혀 있으면(오래 쉰 뒤) 한 번만 새로 맺어 다시 보낸다."""
+
+    STALE = (http.client.RemoteDisconnected, http.client.CannotSendRequest, http.client.ResponseNotReady,
+             http.client.BadStatusLine, BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
+
+    def __init__(self, host="api.telegram.org", factory=None):
+        self.host, self.conn, self.opened = host, None, 0
+        self.factory = factory or (lambda h, t: http.client.HTTPSConnection(h, timeout=t))
+        self.lock = threading.Lock()
+
+    def close(self):
+        if self.conn is not None:
+            try: self.conn.close()
+            except Exception: pass
+        self.conn = None
+
+    def __call__(self, req, timeout=TIMEOUT):
+        u = urllib.parse.urlsplit(req.full_url)
+        path = u.path + ("?" + u.query if u.query else "")
+        headers = {"Content-Type": "application/x-www-form-urlencoded", "Connection": "keep-alive"}
+        with self.lock:
+            for attempt in (0, 1):
+                fresh = self.conn is None
+                if fresh:
+                    self.conn = self.factory(self.host, timeout); self.opened += 1
+                try:
+                    self.conn.timeout = timeout
+                    sock = getattr(self.conn, "sock", None)
+                    if sock is not None: sock.settimeout(timeout)
+                    self.conn.request("POST", path, body=req.data, headers=headers)
+                    r = self.conn.getresponse()
+                    data, status = r.read(), r.status
+                    if getattr(r, "will_close", False): self.close()
+                    break
+                except self.STALE:
+                    self.close()
+                    if fresh or attempt: raise
+                except Exception:
+                    self.close(); raise
+        if status >= 400:
+            raise urllib.error.HTTPError(req.full_url, status, "HTTP %d" % status, {}, io.BytesIO(data))
+        return _Resp(data, status)
 
 
 def _split(text, n=MAX_LEN):
