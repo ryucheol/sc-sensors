@@ -9,7 +9,9 @@
 # 사용(sudo -n 허용됨):
 #   apply        규칙 적용(오늘·이번 달 사용량을 이어서)
 #   open SEC [MB] SEC초(60~86400) 동안 나머지 기기도 허용하되 합계 MB(기본 100, 최대 2048)까지 — 넘거나 시간이 끝나면
-#                tick이 다시 막음. 한도 기기(Home Mini·휴대폰 등)의 하루·한 달 한도는 열린 동안에도 그대로
+#                tick이 다시 막음. 한도 기기(TV·Home Mini 등)는 자기 한도까지는 그대로 쓰고, 한도를 넘은 뒤에는
+#                열린 동안 공유 몫(같은 MB 상한)으로 넘어가 계속 쓴다(12-02: TV 업데이트를 하루 풀어 주려 했는데
+#                한도 기기는 공유로도 안 풀리던 것 수정)
 #   tick         매분(cron): 사용량 저장, 열림 종료·규칙 사라짐·날짜 바뀜이면 다시 적용.
 #   reset-day    오늘 하루 사용량만 0으로(한 달은 유지) — 11-17 자정 넘김 버그 복구용
 #                한도를 처음 넘은 순간 "EXCEEDED 이름 하루|한달 MB" 한 줄 출력(알림용)
@@ -179,6 +181,16 @@ ruleset() {
     echo "  quota qm$i { over $mmb mbytes used $(used_saved "$i" m) bytes }"
   done < <(qlist)
   [ -f "$OPEN" ] && echo "  quota qopen { over $(open_mb) mbytes }"
+  local over=drop
+  if [ -f "$OPEN" ]; then   # 공유 열림 몫: 그 밖의 기기 + 한도를 넘은 한도 기기가 함께 쓰고, 합계가 상한을 넘으면 차단
+    over="goto share_open"
+    echo "  chain share_open {"
+    for dir in oifname iifname; do
+      echo "    $dir \"$WAN\" quota name \"qopen\" drop"
+    done
+    echo "    accept"
+    echo "  }"
+  fi
   echo "  chain lan_wan {"
   echo "    type filter hook forward priority -10; policy accept;"
   while read -r i mac dmb mmb name; do
@@ -186,8 +198,8 @@ ruleset() {
     echo "    iifname \"$LAN\" oifname \"$WAN\" ether saddr $mac ct mark set $mk"
     # 한도 계산·차단은 실제로 LTE(eth1)를 지나는 패킷만(11-16: LTE 때 맺은 연결이 경로가 Wi-Fi로 바뀐 뒤에도 세어지던 문제)
     for dir in oifname iifname; do
-      echo "    ct mark $mk $dir \"$WAN\" quota name \"qd$i\" drop"     # 하루 먼저(한 달은 통과한 것만 셈)
-      echo "    ct mark $mk $dir \"$WAN\" quota name \"qm$i\" drop"
+      echo "    ct mark $mk $dir \"$WAN\" quota name \"qd$i\" $over"     # 하루 먼저(한 달은 통과한 것만 셈)
+      echo "    ct mark $mk $dir \"$WAN\" quota name \"qm$i\" $over"
     done
     echo "    ct mark $mk accept"
   done < <(qlist)
@@ -202,10 +214,7 @@ ruleset() {
   done < <(alist)
   if [ -f "$OPEN" ]; then   # 공유 열림: 나머지 기기도 통과하되 열린 동안 LTE 합계 상한(넘으면 차단)
     echo "    iifname \"$LAN\" oifname \"$WAN\" ct mark set $OPENMARK"
-    for dir in oifname iifname; do
-      echo "    ct mark $OPENMARK $dir \"$WAN\" quota name \"qopen\" drop"
-    done
-    echo "    ct mark $OPENMARK accept"
+    echo "    ct mark $OPENMARK goto share_open"
   fi
   echo "    iifname \"$LAN\" oifname \"$WAN\" counter drop"
   echo "  }"
@@ -233,7 +242,7 @@ open_for() {
   rm -f "$VAR/wan_open_exceeded"
   nft delete table inet $T 2>/dev/null
   ruleset | nft -f - || { rm -f "$OPEN"; echo "nft 적용 실패"; apply >/dev/null; return 1; }
-  echo "공유 열림: $(( s / 60 ))분 동안($(date -d @"$(open_until)" +%H:%M)까지), 추가 기기 합계 ${mb}MB까지"
+  echo "공유 열림: $(( s / 60 ))분 동안($(date -d @"$(open_until)" +%H:%M)까지), 추가 기기·한도 넘은 기기 합계 ${mb}MB까지"
 }
 
 open_used() {
@@ -268,7 +277,7 @@ quota_line() {
 
 status() {
   if [ -f "$OPEN" ]; then
-    local u; u=$(open_used); echo "공유 열림 ~$(date -d @"$(open_until)" +%m-%d\ %H:%M) · 추가 기기 $(( ${u:-0} / 1048576 ))/$(open_mb)MB$(quota_line)"
+    local u; u=$(open_used); echo "공유 열림 ~$(date -d @"$(open_until)" +%m-%d\ %H:%M) · 공유 몫(추가 기기·한도 넘은 기기) $(( ${u:-0} / 1048576 ))/$(open_mb)MB$(quota_line)"
   elif nft list table inet $T >/dev/null 2>&1; then
     local n; n=$(nft list chain inet $T lan_wan 2>/dev/null | grep -oE 'packets [0-9]+' | tail -1 | awk '{print $2}')
     echo "차단 중 · 막은 패킷 ${n:-0}$(quota_line)"
