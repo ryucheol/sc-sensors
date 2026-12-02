@@ -652,7 +652,10 @@ load(); setInterval(load, 30000);
   function showClock() {
     chToast("🕰 시계로 바꾸는 중…" + '<span class="sub">돌아오려면 TV를 껐다 켜기</span>');
     var x = new XMLHttpRequest(); x.open("GET", "/api/screen?to=clock&t=" + Date.now()); x.timeout = 5000;
-    x.setRequestHeader("X-TV-Dash", "1"); x.send();
+    x.setRequestHeader("X-TV-Dash", "1");
+    // 서버가 nav를 주면 이 페이지가 바로 시계로 감(다시 캐스트하면 20초 걸림, 12-03). 없으면 서버가 캐스트(옛 방식).
+    x.onload = function () { try { var r = JSON.parse(x.responseText); if (r.nav) location.href = r.nav; } catch (e) {} };
+    x.send();
   }
   // 확인: 메뉴가 열려 있으면 바로 적용. 닫혀 있으면 떼는 순간 판단 — 짧게 = 메뉴 열기, 0.8초 넘게 누름 = 라디오 켜기/끄기
   var okDown = 0, okLong = false, okTimer = 0;

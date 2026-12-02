@@ -105,6 +105,7 @@ CLOCK_PROBE = ("<script>(function(){try{var P={coords:{latitude:%s,longitude:%s,
                "try{var c=localStorage.getItem('theme_mode');localStorage.setItem('theme_mode',M[(M.indexOf(c)+1)%M.length]);"
                "localStorage.setItem('auto_mode_applied_at',String(Date.now()))}catch(x){}location.reload()}},true);"
                "window.addEventListener('keyup',function(e){if(e.key!=='Enter')return;if(done){e.stopImmediatePropagation();e.preventDefault()}t=0},true)})()</script>")
+CLOCK_MARK = os.path.join(td.BASE, "home_keep_clock")   # home_keep.py CLOCK_MARK 와 같은 파일
 CAST_PY = os.path.expanduser(os.environ.get("CAST_PY", "~/cast-venv/bin/python"))
 td.ALLOW.extend(ipaddress.ip_network(n) for n in os.environ.get("HOME_DASH_LAN", "192.168.0.0/24").split(","))
 BLOCK = ("/api/menu", "/api/timer")              # 농막을 바꾸는 길(메뉴·타이머)
@@ -196,10 +197,17 @@ class Home(td.H):
         if path == "/api/tvvis":                   # 캐스트 기기 페이지가 마지막으로 알린 화면 상태
             return self._send(200, json.dumps(dict(_tv, age=round(time.time() - _tv["ts"]) if _tv.get("ts") else None)),
                               "application/json")
-        if path == "/api/screen":                  # 리모컨 확인 짧게 → 밤 시계로(캐스트는 cast-venv의 home_keep.py가)
+        if path == "/api/screen":                  # 리모컨 확인 짧게 → 밤 시계로
             if not td.same_origin(self.headers):
                 return self._send(403, "forbidden", "text/plain; charset=utf-8")
-            try:
+            if self._is_cast():                    # TV의 대시보드 페이지가 스스로 /clock/ 으로 감(바로 뜸). 다시 캐스트하면
+                try:                               # 20초 걸려서(12-03). home_keep에는 표시 파일로 알려 '쉼'(대시보드로 안 되돌림)
+                    with open(CLOCK_MARK, "w") as f:
+                        f.write("%d" % time.time())
+                except OSError:
+                    pass
+                return self._send(200, json.dumps({"ok": True, "nav": "/clock/"}), "application/json")
+            try:                                   # 그 밖(옛 페이지 등): cast-venv의 home_keep.py가 캐스트
                 subprocess.Popen([CAST_PY, os.path.join(td.HERE, "home_keep.py"), "--clock"], cwd=td.BASE,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
                 return self._send(200, json.dumps({"ok": True}), "application/json")
