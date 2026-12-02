@@ -46,16 +46,13 @@ class Decide(unittest.TestCase):
 
 class TurnedOn(unittest.TestCase):
     def test_on_after_off(self):
-        self.assertTrue(hk.turned_on(False, "1.1.1.5", "1.1.1.5", False))
+        self.assertTrue(hk.turned_on(False, False))
 
-    def test_reboot_new_address(self):
-        self.assertTrue(hk.turned_on(True, "1.1.1.5", "1.1.1.9", False))
-
-    def test_same_address_still_on(self):
-        self.assertFalse(hk.turned_on(True, "1.1.1.5", "1.1.1.5", False))
+    def test_still_on(self):
+        self.assertFalse(hk.turned_on(True, False))
 
     def test_standby_is_not_on(self):
-        self.assertFalse(hk.turned_on(False, None, "1.1.1.5", True))
+        self.assertFalse(hk.turned_on(False, True))
 
 
 if __name__ == "__main__":

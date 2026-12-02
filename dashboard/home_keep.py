@@ -3,8 +3,8 @@
 
 집 TV는 ADB가 없어서(농막 tv_keep.py처럼 화면보호기를 키로 막지 못함) 캐스트 상태와 페이지가 알린 화면 상태로 판단한다.
 10초마다(알던 주소로 바로 연결, 안 되면 검색):
-  - TV가 2번 연속 안 보이거나 대기(standby)면 '꺼짐'. 꺼짐 → 켜짐, 또는 주소가 바뀜(다시 부팅)이면
-    20초 기다렸다 캐스트하고 '쉼'도 푼다.
+  - TV가 1분 넘게 안 보이거나 대기(standby)면 '꺼짐'. 꺼짐 → 다시 보이면 20초 기다렸다 캐스트하고 '쉼'도 푼다.
+    (주소가 바뀐 것은 켜짐으로 보지 않음 — 끈 TV를 캐스트가 깨웠다, 12-03)
   - DashCast인데 페이지가 가려짐(home_dash /api/tvvis):
       가려진 순간 리모컨 입력이 IDLE_MIN초 넘게 없었으면 → 화면보호기 → 다시 캐스트.
       입력 직후 가려졌으면 → 사람이 다른 앱(유튜브 등)을 연 것 → '쉼'.
@@ -24,11 +24,12 @@ import pychromecast                                  # noqa: E402
 from pychromecast.controllers.dashcast import DashCastController  # noqa: E402
 
 NAME = os.environ.get("HOME_TV_NAME", "Cheol's GTV")
+TV_HOST = os.environ.get("HOME_TV_HOST")   # 고정 주소가 있으면(구글 TV는 와이파이 MAC을 무작위로 바꿔 .125/.155를 오감, 12-03)
 PORT = int(os.environ.get("HOME_DASH_PORT", "8080"))
 OFF = os.path.join(BASE, "home_keep_off")
 LOG = os.path.join(BASE, "home_keep.log")
 EVERY = 10
-MISS_AS_OFF = 2          # 2번(약 20~40초) 연속 못 찾으면 꺼짐 — 켜고 끄기를 놓치지 않게(12-03)
+MISS_AS_OFF = 6          # 6번(약 1~2분) 연속 못 찾으면 꺼짐 — TV 와이파이가 10~20초씩 끊기기도 해서(12-03 02:00)
 BOOT_WAIT = 20           # 켜진 뒤 홈 화면이 뜰 때까지
 IDLE_MIN = 300           # 가려진 순간 입력 없던 시간이 이보다 길면 화면보호기로 봄(구글 TV 화면보호기 기본 10분 이상)
 DASHCAST = "84912283"
@@ -130,11 +131,10 @@ def connect(host, info):
     return pychromecast.get_chromecast_from_host((host, 8009, info[0], info[1], info[2]))
 
 
-def turned_on(was_on, old_host, new_host, standby):
-    """(순수) 이번에 본 TV가 '방금 켜짐'인가. 꺼졌다 보임 · 주소가 바뀜(다시 부팅 → DHCP 새 주소, 12-03) · 대기에서 깨어남."""
-    if standby:
-        return False
-    return (not was_on) or (old_host is not None and new_host != old_host)
+def turned_on(was_on, standby):
+    """(순수) 이번에 본 TV가 '방금 켜짐'인가: 꺼졌다(1분 넘게 안 보임 또는 standby) 다시 보임.
+    주소가 바뀐 것은 켜짐이 아님 — 12-03 01:56 TV가 .155 ↔ .125 를 오가서 끈 TV를 다시 캐스트로 깨웠다."""
+    return (not standby) and (not was_on)
 
 
 def main():
@@ -146,7 +146,8 @@ def main():
         try:
             if os.path.exists(OFF):
                 time.sleep(EVERY); continue
-            if host and info and reachable(host):
+            host = host or TV_HOST
+            if host and info and reachable(host, timeout=5):
                 tv = connect(host, info)
             else:
                 tv, br = find_tv()
@@ -165,8 +166,8 @@ def main():
                 if standby:
                     if on:
                         on = False; log("TV 대기(standby)")
-                elif turned_on(on, host, ci.host, standby):
-                    why = "TV 켜짐" if not on else "TV 다시 부팅(주소 %s → %s)" % (host, ci.host)
+                elif turned_on(on, standby):
+                    why = "TV 켜짐"
                     on, paused = True, False
                     log("%s (%s)" % (why, ci.host))
                     if not first:
