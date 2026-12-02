@@ -45,6 +45,11 @@ class T(unittest.TestCase):
         self.assertTrue(n.outbound(f))
         self.assertFalse(n.outbound(n.parse_ct(CT_DNS)))       # Pi로 가는 DNS는 바깥 아님
         self.assertIsNone(n.parse_ct("[NEW] tcp 6 src=1.1.1.1 dst=2.2.2.2"))
+        mdns = n.parse_ct("[DESTROY] udp 17 30 src=10.42.0.14 dst=224.0.0.251 sport=5353 dport=5353 packets=3 bytes=300 "
+                          "src=224.0.0.251 dst=10.42.0.14 sport=5353 dport=5353 packets=0 bytes=0")
+        self.assertFalse(n.outbound(mdns))                      # 12-02 Pi 실측: mDNS가 바깥으로 잡혔던 것
+        bc = dict(mdns, dst="255.255.255.255"); self.assertFalse(n.outbound(bc))
+        self.assertTrue(n.outbound(dict(mdns, dst="192.168.8.1")))  # 동글 관리 화면은 바깥(회선 쪽)으로 셈
         self.assertEqual(n.link_of("192.168.9.1", {"192.168.9.1": "wlan0"}), "동글/핫스팟")
         self.assertEqual(n.link_of("192.168.8.100", {"192.168.8.100": "eth1"}), "LTE")
 

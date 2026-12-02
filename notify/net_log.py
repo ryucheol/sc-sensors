@@ -83,9 +83,19 @@ def is_lan(ip):
         return False
 
 
+def _local_only(ip):
+    """인터넷으로 나가지 않는 주소: 멀티캐스트(mDNS 224.0.0.251 등)·브로드캐스트·링크 로컬."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return True
+    return a.is_multicast or a.is_link_local or a.is_loopback or a.is_unspecified or str(a) == "255.255.255.255"
+
+
 def outbound(flow):
-    """LAN 기기 → 바깥 연결인지(Pi 자신, LAN끼리 제외)."""
-    return flow and is_lan(flow["src"]) and flow["src"] != PI_IP and not is_lan(flow["dst"])
+    """LAN 기기 → 바깥 연결인지(Pi 자신, LAN끼리, 멀티캐스트·브로드캐스트 제외)."""
+    return bool(flow) and is_lan(flow["src"]) and flow["src"] != PI_IP and not is_lan(flow["dst"]) \
+        and not _local_only(flow["dst"])
 
 
 class DnsMemory:
@@ -155,7 +165,8 @@ def report(dns_rows, flow_rows, who=None, title=""):
     tot = sum(v[0] + v[1] for v in by_dom.values())
     if flow_rows:
         out.append("실제 사용 %s · 연결 %d개" % (fmt_b(tot), len(flow_rows)))
-        out.append("시간대별: " + " ".join("%s시 %s" % (h, fmt_b(b)) for h, b in sorted(hours.items()) if b >= 1024 * 100))
+        hl = " ".join("%s시 %s" % (h, fmt_b(b)) for h, b in sorted(hours.items()) if b >= 1024 * 100)
+        if hl: out.append("시간대별(100KB 이상): " + hl)
         out.append("많이 받은 곳:")
         for dom, (dn, up, n) in sorted(by_dom.items(), key=lambda kv: -(kv[1][0] + kv[1][1]))[:8]:
             out.append("  %s %s (연결 %d)" % (dom, fmt_b(dn + up), n))
