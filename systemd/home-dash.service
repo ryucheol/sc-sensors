@@ -3,8 +3,8 @@ Description=Home TV dashboard on home-pi (cabin data via Tailscale, radio via ho
 After=network-online.target
 
 [Service]
-# 집 TV 고정 주소(12-03 TV는 5GHz 하나만 — 2.4GHz는 약함, 주소 .125). home_dash도 시계(--clock)를 띄울 때 씀
-Environment=HOME_TV_HOST=192.168.0.125
+# 집 TV 고정 주소 .198 (12-03 — TV가 .125/.155/.198을 오가서 .198로 고정. 공유기 DHCP 예약·TV 무작위 MAC 끄기도 함께 해야 함)
+Environment=HOME_TV_HOST=192.168.0.198
 WorkingDirectory=/home/ryuch/smart-cabin
 ExecStart=/usr/bin/python3 /home/ryuch/smart-cabin/dashboard/home_dash.py
 Restart=always

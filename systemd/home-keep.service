@@ -4,7 +4,7 @@ After=network-online.target home-dash.service
 
 [Service]
 # 집 TV 고정 주소(12-03 TV는 5GHz 하나만 — 2.4GHz는 약함, 주소 .125). home_dash도 시계(--clock)를 띄울 때 씀
-Environment=HOME_TV_HOST=192.168.0.125
+Environment=HOME_TV_HOST=192.168.0.198
 WorkingDirectory=/home/ryuch/smart-cabin
 ExecStart=/home/ryuch/cast-venv/bin/python /home/ryuch/smart-cabin/dashboard/home_keep.py
 Restart=always
