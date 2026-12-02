@@ -2,7 +2,7 @@
 
 알리에서 산 정육면체 "Smart Weather Clock"(ESP32-C2, 240×240 LCD)에 농막 상태를 그림으로 그려 올린다.
 **펌웨어는 그대로** 두고, 시계 웹 UI의 사진 업로드 API만 쓴다. 시계가 같은 LAN에 있으면 되므로
-집·사무실 책상에 두고 맥·Pi·윈도우 중 같은 Wi‑Fi에 있는 컴퓨터가 5분마다 갱신하는 용도.
+집·사무실 책상에 두고 맥·Pi·윈도우 중 같은 Wi‑Fi에 있는 컴퓨터가 5분마다 갱신하는 용도. **지금은 집 Pi가 맡는다(12-02~, 아래 '지금 운영').**
 
 ```
 Pi(농막) ──쓰기──> 구글 시트 '농막_현재' ──doGet ?q=now──> 맥·Pi·윈도우 smartclock_push.py ──/photo/upload──> 시계
@@ -28,6 +28,30 @@ Pi(농막) ──쓰기──> 구글 시트 '농막_현재' ──doGet ?q=now�
 | `kr.ryufarm.smartclock.plist.example` | 맥 launchd 5분 작업 |
 | `run_windows.cmd` | 윈도우에서 손으로 한 번 실행(결과 창 표시). 자동은 아래 schtasks |
 | `test_smartclock.py` | 여러 컴퓨터 겹침 방지·글꼴 테스트 |
+
+## 지금 운영 (2026-12-02~)
+
+**집 책상 시계는 집 Pi(`rbp-home`)가 갱신한다.** 맥은 쓰지 않는다(맥은 잠들거나 꺼지면 갱신이 끊겼다).
+
+| 항목 | 내용 |
+|---|---|
+| 컴퓨터 | 집 Raspberry Pi `rbp-home`(Raspberry Pi OS, Debian 13), 집 Wi‑Fi, Tailscale 이름 `home-pi` |
+| 위치 | `~/smart-cabin/smartclock`(저장소 전체를 `~/smart-cabin`에 clone) |
+| 비밀 | `secrets/farm_webapp.json`(맥에서 `scp`로 복사, 권한 600). 저장소에 없음 |
+| 주기 | 사용자 cron `*/5 * * * * cd $HOME/smart-cabin/smartclock && /usr/bin/python3 smartclock_push.py --farm-url --log logs/push.log` |
+| 로그 | `logs/push.log`(올림·건너뜀) |
+| 갱신 | `cd ~/smart-cabin && git pull` |
+
+옮긴 순서와 겪은 일(12-02):
+1. `sudo apt install -y git python3-pil fonts-noto-cjk`(이미 깔려 있었음), `timedatectl`로 Asia/Seoul 확인.
+2. 비밀 폴더를 clone보다 먼저 만들어 `~/smart-cabin`이 저장소 없이 생겼다. 폴더를 옆으로 옮기고 clone한 뒤 비밀 파일만 다시 넣었다. **clone을 먼저 할 것.**
+3. 실수로 농막 Pi(`smartcabin`)에서 시험을 시작했다. 농막 Pi는 집 시계에 닿지 않고, 웹앱을 5분마다 읽으면 LTE를 쓰므로 **농막 Pi에는 설치하지 않는다.** 프롬프트의 호스트 이름을 확인할 것.
+4. 첫 화면은 온도 앞에 점만 보였다(24시간 꺾은선의 끝점). 새 컴퓨터는 로컬 기록(`.smartclock_hist.json`)이 비어 있어 선이 안 그려진 것으로 보이며, 몇 분 뒤 24시간 선이 정상으로 나왔다.
+5. 웹앱 확인 호출이 30초에 시간 초과된 적이 있다(Apps Script 차가운 시작으로 추정). 5분 갱신에서는 그 회차만 건너뛰고 다음 회차에 다시 올린다. 자주 나면 대기 시간을 늘린다.
+6. 맥: `launchctl unload`가 "Unload failed: 5"를 냈고 `launchctl print`로 보니 이미 내려가 있었다. 다시 로그인하면 살아나지 않도록 plist를 `~/Documents/launchagents-off/`로 옮겼다. zsh는 명령줄 뒤 `#` 설명을 주석으로 안 받으니 붙여 넣을 때 빼고 넣을 것.
+7. cron을 빠뜨려 맥을 끈 뒤 잠시 갱신하는 컴퓨터가 없었다. `crontab -l`로 꼭 확인.
+
+맥으로 되돌리려면: plist를 `~/Library/LaunchAgents/`로 다시 옮기고 `launchctl load …`. 두 대가 동시에 돌아도 겹쳐 올리지 않는다(아래).
 
 ## 설치 — 공통 (맥·Pi/리눅스·윈도우)
 
