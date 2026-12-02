@@ -157,7 +157,7 @@ class Home(td.H):
 
     def log_message(self, fmt, *a):            # 라디오·시계 요청만 남김(소리·리모컨 진단, *.log는 gitignore)
         p = self.path.split("?")[0]
-        if p.startswith(("/radio.aac", "/api/radio/", "/api/screen")) or p in ("/clock", "/clock/", "/clock/index.html"):
+        if p.startswith(("/radio.aac", "/api/radio/", "/api/screen", "/clock", "/api/clockerr")) or p in ("/", "/index.html"):
             try:
                 with open(os.path.join(td.BASE, "home_dash.log"), "a", encoding="utf-8") as f:
                     f.write("%s %s %s\n" % (time.strftime("%m-%d %H:%M:%S"), self.client_address[0], fmt % a))
