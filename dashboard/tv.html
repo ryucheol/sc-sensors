@@ -533,6 +533,17 @@ function radioPoll() {
   x.send();
 }
 setInterval(radioPoll, 3000);
+// 화면보호기 막기: 보이는 영상이 재생되는 동안 브라우저가 화면을 켜 둠 → 구석에서 16x16 무음 검은 영상 반복(12-03, 시계와 같음).
+// 라디오를 안 틀 때도 대시보드가 화면보호기로 넘어가지 않게.
+(function keepAwake() {
+  if (!document.body) return setTimeout(keepAwake, 500);
+  var v = document.createElement("video");
+  v.id = "keepawake"; v.src = "/keepawake.mp4"; v.muted = true; v.loop = true; v.autoplay = true; v.setAttribute("playsinline", "");
+  v.style.cssText = "position:fixed;right:0;bottom:0;width:16px;height:16px;opacity:.02;z-index:2147483646;pointer-events:none";
+  document.body.appendChild(v);
+  function go() { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
+  go(); setInterval(function () { if (v.paused) go(); }, 10000);
+})();
 // 마지막 리모컨 입력 뒤 몇 초(idle): 화면이 가려질 때 화면보호기(오래 입력 없음)인지 사람이 다른 앱을 연 것인지 가리는 데 씀(집 home_keep.py, 12-03)
 var lastInput = Date.now();
 var okAction = null;                                     // 집 home_dash: "clock" → 확인 짧게 = 밤 시계

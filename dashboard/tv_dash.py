@@ -417,6 +417,15 @@ class H(BaseHTTPRequestHandler):
                     return self._send(200, f.read(), "text/html; charset=utf-8")
             except Exception as e:
                 return self._send(500, "tv.html: %s" % e, "text/plain; charset=utf-8")
+        if path == "/keepawake.mp4":   # 화면보호기 막는 16x16 무음 영상(tv.html 구석에서 반복, 12-03)
+            try:
+                with open(os.path.join(HERE, "keepawake.mp4"), "rb") as f:
+                    b = f.read()
+            except OSError:
+                return self._send(404, "no", "text/plain; charset=utf-8")
+            self.send_response(200); self.send_header("Content-Type", "video/mp4")
+            self.send_header("Cache-Control", "max-age=86400"); self.send_header("Content-Length", str(len(b)))
+            self.end_headers(); self.wfile.write(b); return
         if path == "/api/menu":        # 리모컨 메뉴 목록과 지금 값
             return self._send(200, json.dumps({"items": rm.describe(menu_ctx())}, ensure_ascii=False),
                               "application/json; charset=utf-8")
