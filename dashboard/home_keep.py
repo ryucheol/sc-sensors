@@ -202,6 +202,7 @@ def turned_on(was_on, standby):
 def main():
     on, miss, paused, cast_ts, host, info = False, 0, False, 0, None, None
     first, clock_seen, dash_seen = True, clock_mark(), clock_mark(DASH_MARK)
+    app_seen = ("?", "?")
     pause_why, idle_since, seen = "", 0, None                 # 쉼 까닭(clock|app), 안 보는 상태 시작 시각, 쉼 중 마지막 상태(기록용)
     pending = None                                       # (페이지 'clock'|'dash', 바꾸라고 한 시각) — check_switch로 지켜봄
     log("시작 (TV %r)" % NAME)
@@ -254,11 +255,16 @@ def main():
                         log("DashCast가 이미 떠 있음(%s) → 그대로" % ("시계, 쉼" if paused else "대시보드"))
                     elif kind == "other":              # 켜자마자 다른 캐스트 앱(유튜브 캐스트 등)이 돌고 있으면 그대로
                         paused, pause_why, idle_since = True, "app", 0; log("켜졌는데 다른 앱(%s) → 쉼" % (st.display_name if st else ""))
+                    elif first and kind == "none":     # 서비스 재시작인데 홈 화면 → 사람이 쓰는 중일 수 있어 그대로(12-03 23:07 홈 화면을 덮음)
+                        log("서비스 재시작, 홈 화면 → 그대로")
                     else:
                         cast_ts = cast(tv, why)
                 else:
                     kind = classify(st.app_id if st else None, st.display_name if st else None)
                     vis = tv_vis()
+                    app_now = (st.app_id if st else None, st.display_name if st else None)
+                    if app_now != app_seen:            # 캐스트 앱이 바뀔 때마다 기록 — 화면보호기가 어떻게 보이는지 알려고(12-03 홈 버튼 = DashCast 닫힘)
+                        app_seen = app_now; log("앱: %s %s (%s)" % (app_now[0], app_now[1], kind))
                     act = decide(kind, vis, paused, cast_ts)
                     if paused and pause_why == "app" and act == "ok" and not pending:
                         player = media_state(tv)
