@@ -91,6 +91,8 @@ class ClockHidden(unittest.TestCase):
         page = home_dash.clock_page(b"<html><head></head></html>").decode()
         self.assertIn("/api/clockvis", page)
         self.assertIn("data:video/mp4;base64,AAAA", page)       # 화면보호기 막는 무음 영상
+        self.assertIn("/api/radio?t=", page)                     # 시계에서도 라디오(12-03)
+        self.assertIn("/radio.aac?", page)
 
 
 class CheckSwitch(unittest.TestCase):

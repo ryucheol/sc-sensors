@@ -132,7 +132,24 @@ CLOCK_PROBE = ("<script>(function(){try{var P={coords:{latitude:%s,longitude:%s,
                "v.id='keepawake';v.src='" + KEEP_MP4 + "';v.muted=true;v.loop=true;v.autoplay=true;v.setAttribute('playsinline','');"
                "v.style.cssText='position:fixed;right:0;bottom:0;width:16px;height:16px;opacity:.02;z-index:2147483646;pointer-events:none';"
                "document.body.appendChild(v);var p=v.play();if(p&&p.catch)p.catch(function(){});"
-               "setInterval(function(){if(v.paused){var q=v.play();if(q&&q.catch)q.catch(function(){})}},10000)}kv()})()</script>")
+               "setInterval(function(){if(v.paused){var q=v.play();if(q&&q.catch)q.catch(function(){})}},10000)}kv()})();"
+               # 라디오: 대시보드에서 켠 라디오를 시계에서도 계속(12-03). tv.html과 같은 /api/radio(3초마다)·/radio.aac.
+               # 소리는 TV(Chromecast, UA CrKey)에서만 — 휴대폰으로 /clock/ 을 열면 화면만(주소 뒤 ?radio=1 이면 소리도).
+               "(function(){if(!/CrKey/.test(navigator.userAgent)&&!/[?&]radio=1/.test(location.search))return;"
+               "var on=false,st=null,vol=1,rt=0,a=null;"
+               "function kill(){clearTimeout(rt);if(a){var o=a;a=null;o.onerror=o.onended=null;try{o.pause()}catch(e){}"
+               "o.removeAttribute('src');try{o.load()}catch(e){}if(o.parentNode)o.parentNode.removeChild(o)}}"
+               "function start(){kill();if(!document.body)return rt=setTimeout(start,500);var x=document.createElement('audio');a=x;"
+               "x.preload='auto';x.volume=vol;x.onerror=x.onended=function(){if(a===x&&on){clearTimeout(rt);rt=setTimeout(start,2000)}};"
+               "x.src='/radio.aac?'+(st||'')+'-'+Date.now()+'&radio=1';document.body.appendChild(x);"
+               "try{var p=x.play();if(p&&p.catch)p.catch(function(){})}catch(e){}}"
+               "function poll(){var x=new XMLHttpRequest();x.open('GET','/api/radio?t='+Date.now());x.timeout=5000;"
+               "x.onload=function(){if(x.status!==200)return;try{var r=JSON.parse(x.responseText);"
+               "if(r.radio&&r.radio_vol>0){vol=Math.min(1,r.radio_vol);if(a)a.volume=vol}"
+               "if(r.radio&&(!on||r.radio_st!==st)){on=true;st=r.radio_st;start()}"
+               "else if(r.radio&&a&&a.paused){start()}"
+               "else if(!r.radio&&on){on=false;kill()}}catch(e){}};x.send()}"
+               "poll();setInterval(poll,3000)})()</script>")
 CLOCK_MARK = os.path.join(td.BASE, "home_keep_clock")   # home_keep.py CLOCK_MARK 와 같은 파일
 DASH_MARK = os.path.join(td.BASE, "home_keep_dash")     # home_keep.py DASH_MARK 와 같은 파일(시계 → 대시보드)
 CAST_PY = os.path.expanduser(os.environ.get("CAST_PY", "~/cast-venv/bin/python"))
