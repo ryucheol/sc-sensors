@@ -13,7 +13,7 @@
 - 히터·메뉴를 바꾸는 요청(/api/menu*, /api/timer/ack, POST 전부)은 받지 않는다(집 TV에서 농막을 건드리지 않게).
 - 집 LAN(HOME_DASH_LAN, 기본 192.168.0.0/24)에서도 응답한다.
 """
-import ipaddress, json, os, subprocess, sys, threading, time, urllib.error, urllib.request
+import base64, ipaddress, json, os, subprocess, sys, threading, time, urllib.error, urllib.request
 from urllib.parse import parse_qs
 from http.server import ThreadingHTTPServer
 
@@ -94,6 +94,10 @@ def clock_page(body):
 # 짧게는 그대로 앱에(뉴스 읽기).
 # TV(Chromecast)는 위치를 못 줘서 시계가 실패를 기다렸다 기본 위치로 날씨를 받음(약 5초) → 집 위치를 바로 줌.
 HOME_LAT, HOME_LON = (float(x) for x in os.environ.get("HOME_LATLON", "36.3504,127.3845").split(","))   # 시계 기본값(대전)
+# 화면보호기 막기: 시계 위 화면보호기는 캐스트 상태로도 페이지(visibility)로도 안 보이고 wakeLock도 안 됨(12-03 23:54).
+# 브라우저는 보이는 영상이 재생되는 동안 화면을 켜 둠 → 16x16 검은 무음 영상(keepawake.mp4, 4초)을 구석에서 반복.
+KEEP_MP4 = "data:video/mp4;base64," + base64.b64encode(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                                         "keepawake.mp4"), "rb").read()).decode()
 CLOCK_PROBE = ("<script>(function(){try{var P={coords:{latitude:%s,longitude:%s,accuracy:1000},timestamp:Date.now()};"
                "Object.defineProperty(navigator,'geolocation',{configurable:true,value:{"
                "getCurrentPosition:function(ok){setTimeout(function(){P.timestamp=Date.now();ok(P)},0)},"
@@ -120,10 +124,15 @@ CLOCK_PROBE = ("<script>(function(){try{var P={coords:{latitude:%s,longitude:%s,
                # 시계가 가려졌나(화면보호기) home-pi에 알림 → home_keep이 시계를 다시 띄움. 화면보호기 막기(wakeLock)도 시도(12-03 23:38)
                "(function(){var li=Date.now();window.addEventListener('keydown',function(){li=Date.now()},true);"
                "function rep(){try{var x=new XMLHttpRequest();x.open('GET','/api/clockvis?vis='+(document.hidden?'hidden':'visible')+"
-               "'&idle='+Math.round((Date.now()-li)/1000)+'&t='+Date.now());x.send()}catch(e){}}"
+               "'&idle='+Math.round((Date.now()-li)/1000)+'&kv='+(function(k){return k?(k.paused?'paused':'play'+Math.round(k.currentTime)):'none'})(document.getElementById('keepawake'))+'&t='+Date.now());x.send()}catch(e){}}"
                "function wl(){try{navigator.wakeLock&&navigator.wakeLock.request('screen').catch(function(){})}catch(e){}}"
                "document.addEventListener('visibilitychange',function(){rep();if(!document.hidden)wl()});"
-               "setInterval(rep,30000);rep();wl()})()</script>")
+               "setInterval(rep,30000);rep();wl()})();"
+               "(function(){function kv(){if(!document.body)return setTimeout(kv,500);var v=document.createElement('video');"
+               "v.id='keepawake';v.src='" + KEEP_MP4 + "';v.muted=true;v.loop=true;v.autoplay=true;v.setAttribute('playsinline','');"
+               "v.style.cssText='position:fixed;right:0;bottom:0;width:16px;height:16px;opacity:.02;z-index:2147483646;pointer-events:none';"
+               "document.body.appendChild(v);var p=v.play();if(p&&p.catch)p.catch(function(){});"
+               "setInterval(function(){if(v.paused){var q=v.play();if(q&&q.catch)q.catch(function(){})}},10000)}kv()})()</script>")
 CLOCK_MARK = os.path.join(td.BASE, "home_keep_clock")   # home_keep.py CLOCK_MARK 와 같은 파일
 DASH_MARK = os.path.join(td.BASE, "home_keep_dash")     # home_keep.py DASH_MARK 와 같은 파일(시계 → 대시보드)
 CAST_PY = os.path.expanduser(os.environ.get("CAST_PY", "~/cast-venv/bin/python"))
@@ -221,7 +230,7 @@ class Home(td.H):
                 c = _tv.setdefault("clock", {})
                 if vis == "hidden" and c.get("vis") != "hidden":
                     c.update(hid_idle=idle, hid_ts=time.time())
-                c.update(vis=vis, idle=idle, ts=time.time())
+                c.update(vis=vis, idle=idle, ts=time.time(), kv=(qs.get("kv") or ["?"])[0])
             return self._send(200, "{}", "application/json")
         if path == "/api/tvvis":                   # 캐스트 기기 페이지가 마지막으로 알린 화면 상태
             return self._send(200, json.dumps(dict(_tv, age=round(time.time() - _tv["ts"]) if _tv.get("ts") else None)),

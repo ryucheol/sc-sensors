@@ -90,6 +90,7 @@ class ClockHidden(unittest.TestCase):
         import home_dash
         page = home_dash.clock_page(b"<html><head></head></html>").decode()
         self.assertIn("/api/clockvis", page)
+        self.assertIn("data:video/mp4;base64,AAAA", page)       # 화면보호기 막는 무음 영상
 
 
 class CheckSwitch(unittest.TestCase):
