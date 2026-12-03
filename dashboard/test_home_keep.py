@@ -69,6 +69,29 @@ class Away(unittest.TestCase):
         self.assertFalse(hk.away("clock", 1000, 99999))
 
 
+class ClockHidden(unittest.TestCase):
+    """시계 위 화면보호기(12-03 23:38) — 캐스트 상태는 DashCast 그대로라 페이지 보고로 판단."""
+    def cv(self, vis="hidden", hid_idle=800, hid_ts=2000, ts=2000):
+        return {"vis": vis, "hid_idle": hid_idle, "hid_ts": hid_ts, "ts": ts}
+
+    def test_screensaver_over_clock_recasts(self):
+        self.assertTrue(hk.clock_hidden(self.cv(), 1000, 2010))
+
+    def test_hidden_right_after_input_left_alone(self):
+        self.assertFalse(hk.clock_hidden(self.cv(hid_idle=3), 1000, 2010))
+
+    def test_visible_stale_or_own_recast_ignored(self):
+        self.assertFalse(hk.clock_hidden(self.cv(vis="visible"), 1000, 2010))
+        self.assertFalse(hk.clock_hidden(self.cv(), 1000, 2200))          # 보고가 오래됨
+        self.assertFalse(hk.clock_hidden(self.cv(hid_ts=1010), 1000, 1020))  # 우리가 다시 띄우며 옛 페이지가 닫힘
+        self.assertFalse(hk.clock_hidden(None, 0, 2010))
+
+    def test_clock_page_reports(self):
+        import home_dash
+        page = home_dash.clock_page(b"<html><head></head></html>").decode()
+        self.assertIn("/api/clockvis", page)
+
+
 class CheckSwitch(unittest.TestCase):
     """리모컨으로 화면을 바꾼 뒤 지켜보기(12-03 08:41 시계로 넘어가다 앱이 닫힘)."""
     def test_app_closed_while_switching_recasts(self):

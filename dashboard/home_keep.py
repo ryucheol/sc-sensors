@@ -103,6 +103,15 @@ def away(why, idle_since, now):
     return why == "app" and idle_since > 0 and now - idle_since >= AWAY_MIN
 
 
+def clock_hidden(cv, cast_ts, now):
+    """(순수) 시계 쉼 중에 시계 페이지가 화면보호기에 가려졌나(→ 시계를 다시 캐스트).
+    cv: /api/tvvis 의 clock(vis, idle, ts, hid_idle, hid_ts). 캐스트 상태는 화면보호기 중에도 DashCast 그대로라(12-03 23:38)
+    페이지가 알린 것으로만 안다. 입력 직후 가려졌으면 사람이 다른 앱을 연 것 → 그대로."""
+    if not cv or not cv.get("ts") or now - cv["ts"] > 90 or cv.get("vis") != "hidden":
+        return False
+    return (cv.get("hid_ts") or 0) > cast_ts + 15 and (cv.get("hid_idle") or 0) >= IDLE_MIN
+
+
 def check_switch(kind, loaded, mark, now):
     """(순수) 리모컨으로 화면(시계·대시보드)을 바꾼 뒤 → 'wait' | 'done' | 'recast'.
     kind: 지금 캐스트 앱(classify), loaded: 그 페이지를 받아 간 시각(없으면 0), mark: 바꾸라고 한 시각.
@@ -279,6 +288,11 @@ def main():
                             paused, idle_since, seen = False, 0, None
                             cast_ts = cast(tv, "쉼 중 %d분 안 봄(%s %s) → 대시보드" % (AWAY_MIN // 60, kind, player))
                             act = "ok"
+                    if paused and pause_why == "clock" and kind == "dash" and not pending and \
+                            clock_hidden((vis or {}).get("clock"), cast_ts, time.time()):
+                        url = CLOCK_URL or "http://%s:%d/clock/" % (my_ip(ci.host), PORT)
+                        cast_ts = cast(tv, "시계가 가려짐(화면보호기, 입력 %s초 전)" % vis["clock"].get("hid_idle"), url)
+                        act = "ok"
                     if pending:
                         page, mark = pending
                         sw = check_switch(kind, ((vis or {}).get("loaded") or {}).get(page) or 0, mark, time.time())
