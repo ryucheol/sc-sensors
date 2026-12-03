@@ -10,7 +10,8 @@
       입력 직후 가려졌으면 → 사람이 다른 앱(유튜브 등)을 연 것 → '쉼'.
   - 캐스트 앱이 화면보호기(Backdrop)면 → 다시 캐스트(쉼이 아닐 때).
   - 다른 캐스트 앱(유튜브 캐스트 등)이면 → '쉼'.
-  '쉼'은 TV를 껐다 켜거나 대시보드 페이지가 다시 보이면 풀린다.
+  '쉼'은 TV를 껐다 켜거나 대시보드 페이지가 다시 보이면 풀린다. 다른 앱 때문에 쉬는 중에 화면보호기이거나
+  그 앱이 멈춰/끝나 있는 상태가 AWAY_MIN(10분) 이어져도 풀고 대시보드를 띄운다(away). 시계 쉼은 그대로.
   리모컨으로 화면을 바꾸면(대시보드 확인 짧게 → 시계, 시계 확인 2초 → 대시보드) 90초 지켜보고, 앱이 닫혔거나
   페이지를 안 받아 가면 캐스트로 띄움(check_switch) — 페이지가 스스로 넘어가다 DashCast가 죽기도 함(12-03 08:41).
 끄기: 표시 파일 home_keep_off 가 있으면 아무것도 안 한다.
@@ -40,6 +41,7 @@ LOG = os.path.join(BASE, "home_keep.log")
 EVERY = 10
 MISS_AS_OFF = 6          # 6번(약 1~2분) 연속 못 찾으면 꺼짐 — TV 와이파이가 10~20초씩 끊기기도 해서(12-03 02:00)
 BOOT_WAIT = 20           # 켜진 뒤 홈 화면이 뜰 때까지
+AWAY_MIN = 600           # 쉼 중에 화면보호기·멈춘 다른 앱이 이만큼 이어지면 대시보드로(12-03 22:09 유튜브 뒤 화면보호기)
 IDLE_MIN = 300           # 가려진 순간 입력 없던 시간이 이보다 길면 화면보호기로 봄(구글 TV 화면보호기 기본 10분 이상)
 DASHCAST = "84912283"
 # 사용자 시계(clock-cdafab.gitlab.io)를 home_dash가 중계한 것(/clock/) — 확인 길게 = 모드 바꾸기가 붙음, 처음 뜨는 것도 빠름
@@ -86,6 +88,19 @@ def decide(kind, vis, paused, cast_ts=0):
     if kind == "other":
         return "ok" if paused else "pause"
     return "ok"                                       # 앱 없음(홈 화면 등): 사람이 쓰는 중일 수 있어 건드리지 않음
+
+
+def idle_kind(kind, player):
+    """(순수) 쉼 중에 'TV를 아무도 안 보는' 상태인가 — 화면보호기 자체이거나, 다른 앱이 멈춰/끝나 있음.
+    player: media_controller player_state. 모르면(None/UNKNOWN, 재생 중일 수도) 아님 — 보는 중에 덮으면 안 되므로."""
+    return kind == "ambient" or (kind == "other" and player in ("PAUSED", "IDLE"))
+
+
+def away(why, idle_since, now):
+    """(순수) 쉼을 풀고 대시보드로 되돌릴까. why: 쉼 까닭('clock'|'app'), idle_since: idle_kind가 이어진 시작 시각(0=아님).
+    유튜브를 보다 멈춰 둔 채 화면보호기가 떠도 쉼이라 그대로였음(12-03 22:09) → AWAY_MIN 넘게 이어지면 되돌림.
+    시계 쉼은 건드리지 않음(밤 시계를 대시보드로 덮으면 안 됨)."""
+    return why == "app" and idle_since > 0 and now - idle_since >= AWAY_MIN
 
 
 def check_switch(kind, loaded, mark, now):
@@ -165,6 +180,14 @@ def cast(tv, why, url=None):
     return time.time()
 
 
+def media_state(tv):
+    """지금 앱의 재생 상태(PLAYING/PAUSED/IDLE/BUFFERING) — 모르면 None."""
+    try:
+        return tv.media_controller.status.player_state
+    except Exception:
+        return None
+
+
 def connect(host, info):
     """알던 주소로 바로 연결(검색 mDNS가 자주 놓쳐서). info = (uuid, model, name)."""
     return pychromecast.get_chromecast_from_host((host, 8009, info[0], info[1], info[2]))
@@ -179,6 +202,7 @@ def turned_on(was_on, standby):
 def main():
     on, miss, paused, cast_ts, host, info = False, 0, False, 0, None, None
     first, clock_seen, dash_seen = True, clock_mark(), clock_mark(DASH_MARK)
+    pause_why, idle_since, seen = "", 0, None                 # 쉼 까닭(clock|app), 안 보는 상태 시작 시각, 쉼 중 마지막 상태(기록용)
     pending = None                                       # (페이지 'clock'|'dash', 바꾸라고 한 시각) — check_switch로 지켜봄
     log("시작 (TV %r)" % NAME)
     while True:
@@ -192,7 +216,7 @@ def main():
                 clock_seen, cast_ts = ck, max(cast_ts, ck)
                 pending = ("clock", ck)
                 if not paused:
-                    paused = True; log("시계를 띄움 → 쉼(확인 2초 길게 또는 TV를 껐다 켜면 대시보드)")
+                    paused, pause_why = True, "clock"; log("시계를 띄움 → 쉼(확인 2초 길게 또는 TV를 껐다 켜면 대시보드)")
             dk = clock_mark(DASH_MARK)
             if dk > dash_seen:                         # 시계에서 확인 2초 → 대시보드로 → 다시 지킴
                 dash_seen, cast_ts, pending = dk, max(cast_ts, dk), ("dash", dk)
@@ -218,7 +242,7 @@ def main():
                         on = False; log("TV 대기(standby)")
                 elif turned_on(on, standby):
                     why = "TV 켜짐"
-                    on, paused, pending = True, False, None
+                    on, paused, pending, idle_since, seen = True, False, None, 0, None
                     log("%s (%s)" % (why, ci.host))
                     if not first:
                         time.sleep(BOOT_WAIT)          # 홈 화면이 뜰 때까지
@@ -226,16 +250,29 @@ def main():
                     kind = classify(st.app_id if st else None, st.display_name if st else None)
                     v = tv_vis()
                     if first and kind == "dash":       # 서비스 재시작: 떠 있는 대시보드·시계를 덮지 않음(12-03 08:40 시계를 덮음)
-                        paused = clock_seen > dash_seen        # 마지막 리모컨 전환이 시계였으면 시계를 지킴(쉼)
+                        paused, pause_why = clock_seen > dash_seen, "clock"   # 마지막 리모컨 전환이 시계였으면 시계를 지킴(쉼)
                         log("DashCast가 이미 떠 있음(%s) → 그대로" % ("시계, 쉼" if paused else "대시보드"))
                     elif kind == "other":              # 켜자마자 다른 캐스트 앱(유튜브 캐스트 등)이 돌고 있으면 그대로
-                        paused = True; log("켜졌는데 다른 앱(%s) → 쉼" % (st.display_name if st else ""))
+                        paused, pause_why, idle_since = True, "app", 0; log("켜졌는데 다른 앱(%s) → 쉼" % (st.display_name if st else ""))
                     else:
                         cast_ts = cast(tv, why)
                 else:
                     kind = classify(st.app_id if st else None, st.display_name if st else None)
                     vis = tv_vis()
                     act = decide(kind, vis, paused, cast_ts)
+                    if paused and pause_why == "app" and act == "ok" and not pending:
+                        player = media_state(tv)
+                        now_seen = (kind, st.display_name if st else None, player)
+                        if now_seen != seen:               # 쉼 중 상태가 바뀔 때만 기록(화면보호기가 어떻게 보이는지 알려고)
+                            seen = now_seen; log("쉼 중: %s %s %s" % now_seen)
+                        if idle_kind(kind, player):
+                            idle_since = idle_since or time.time()
+                        else:
+                            idle_since = 0
+                        if away(pause_why, idle_since, time.time()):
+                            paused, idle_since, seen = False, 0, None
+                            cast_ts = cast(tv, "쉼 중 %d분 안 봄(%s %s) → 대시보드" % (AWAY_MIN // 60, kind, player))
+                            act = "ok"
                     if pending:
                         page, mark = pending
                         sw = check_switch(kind, ((vis or {}).get("loaded") or {}).get(page) or 0, mark, time.time())
@@ -248,7 +285,7 @@ def main():
                     if act == "cast":
                         cast_ts = cast(tv, "화면보호기(%s %s)" % (kind, vis and vis.get("hid_idle")))
                     elif act == "pause":
-                        paused = True; log("다른 앱(%s %s, 가려질 때 입력 %s초 전) → 쉼" % (
+                        paused, pause_why, idle_since = True, "app", 0; log("다른 앱(%s %s, 가려질 때 입력 %s초 전) → 쉼" % (
                             kind, st.display_name if st else "", vis and vis.get("hid_idle")))
                     elif act == "resume":
                         paused = False; log("대시보드가 다시 보임 → 다시 지킴")

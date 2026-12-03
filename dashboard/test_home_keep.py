@@ -49,6 +49,26 @@ class Decide(unittest.TestCase):
 
 
 
+class Away(unittest.TestCase):
+    """쉼 중 화면보호기(12-03 22:09 유튜브를 켜 둔 채 화면보호기) → 10분 지나면 대시보드."""
+    def test_idle_kind(self):
+        self.assertTrue(hk.idle_kind("ambient", None))
+        self.assertTrue(hk.idle_kind("other", "PAUSED"))
+        self.assertTrue(hk.idle_kind("other", "IDLE"))
+        self.assertFalse(hk.idle_kind("other", "PLAYING"))
+        self.assertFalse(hk.idle_kind("other", None))      # 모르면 보는 중일 수 있음
+        self.assertFalse(hk.idle_kind("other", "UNKNOWN"))
+        self.assertFalse(hk.idle_kind("none", None))       # 홈 화면은 건드리지 않음
+
+    def test_away_after_ten_minutes(self):
+        self.assertFalse(hk.away("app", 1000, 1000 + hk.AWAY_MIN - 1))
+        self.assertTrue(hk.away("app", 1000, 1000 + hk.AWAY_MIN))
+        self.assertFalse(hk.away("app", 0, 99999))
+
+    def test_clock_pause_kept(self):
+        self.assertFalse(hk.away("clock", 1000, 99999))
+
+
 class CheckSwitch(unittest.TestCase):
     """리모컨으로 화면을 바꾼 뒤 지켜보기(12-03 08:41 시계로 넘어가다 앱이 닫힘)."""
     def test_app_closed_while_switching_recasts(self):
