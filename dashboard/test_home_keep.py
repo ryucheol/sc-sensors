@@ -107,6 +107,13 @@ class HomeIdle(unittest.TestCase):
         self.assertFalse(hk.home_idle("none", 0, 99999))
 
 
+class InputAgo(unittest.TestCase):
+    def test_latest_of_dash_and_clock(self):
+        v = {"ts": 1000, "idle": 100, "clock": {"ts": 2000, "idle": 600}}   # 900, 1400 → 1400
+        self.assertEqual(hk.input_ago(v, 1400 + 29 * 60), ", 마지막 입력 29분 전")
+        self.assertEqual(hk.input_ago(None, 5000), "")
+
+
 class CheckSwitch(unittest.TestCase):
     """리모컨으로 화면을 바꾼 뒤 지켜보기(12-03 08:41 시계로 넘어가다 앱이 닫힘)."""
     def test_app_closed_while_switching_recasts(self):

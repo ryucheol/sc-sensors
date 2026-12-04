@@ -120,6 +120,16 @@ def home_idle(kind, none_since, now):
     return kind == "none" and none_since > 0 and now - none_since >= HOME_MIN
 
 
+def input_ago(v, now):
+    """(순수) 페이지(대시보드·시계)가 알린 마지막 리모컨 입력이 몇 분 전인가 → 로그 꼬리말.
+    TV가 꺼졌을 때 직접 끈 것(입력 직후)인지 Google TV 자동 끄기(1시간 등)인지 가리려고(12-05 01:05)."""
+    t = []
+    for d in (v or {}, (v or {}).get("clock") or {}):
+        if d.get("ts") and d.get("idle") is not None:
+            t.append(d["ts"] - d["idle"])
+    return ", 마지막 입력 %d분 전" % ((now - max(t)) // 60) if t else ""
+
+
 def check_switch(kind, loaded, mark, now):
     """(순수) 리모컨으로 화면(시계·대시보드)을 바꾼 뒤 → 'wait' | 'done' | 'recast'.
     kind: 지금 캐스트 앱(classify), loaded: 그 페이지를 받아 간 시각(없으면 0), mark: 바꾸라고 한 시각.
@@ -258,7 +268,7 @@ def main():
                 standby = bool(st and st.is_stand_by)
                 if standby:
                     if on:
-                        on = False; log("TV 대기(standby)")
+                        on = False; log("TV 대기(standby)%s" % input_ago(tv_vis(), time.time()))
                 elif turned_on(on, standby):
                     why = "TV 켜짐"
                     on, paused, pending, idle_since, seen, none_since = True, False, None, 0, None, 0
