@@ -240,16 +240,19 @@ def main():
             if os.path.exists(OFF):
                 time.sleep(EVERY); continue
             host = host or TV_HOST
-            ck = clock_mark()
-            if ck > clock_seen:                        # 리모컨으로 시계를 띄움 → 대시보드로 되돌리지 않게 쉼
-                clock_seen, cast_ts = ck, max(cast_ts, ck)
-                pending = ("clock", ck)
-                if not paused:
-                    paused, pause_why = True, "clock"; log("시계를 띄움 → 쉼(확인 2초 길게 또는 TV를 껐다 켜면 대시보드)")
-            dk = clock_mark(DASH_MARK)
-            if dk > dash_seen:                         # 시계에서 확인 2초 → 대시보드로 → 다시 지킴
-                dash_seen, cast_ts, pending = dk, max(cast_ts, dk), ("dash", dk)
-                paused = False; log("시계 → 대시보드(리모컨) → 다시 지킴")
+            ck, dk = clock_mark(), clock_mark(DASH_MARK)
+            # 리모컨 전환(시계·대시보드)을 일어난 순서대로 — 한 바퀴(10초) 안에 둘 다 오면 늦은 쪽이 이김
+            # (12-05 00:37 대시보드 → 시계를 거꾸로 처리해 시계가 떠 있는데 대시보드로 봄)
+            for t, page in sorted([(ck, "clock")] * (ck > clock_seen) + [(dk, "dash")] * (dk > dash_seen)):
+                cast_ts, pending = max(cast_ts, t), (page, t)
+                if page == "clock":                    # 리모컨으로 시계를 띄움 → 대시보드로 되돌리지 않게 쉼
+                    clock_seen = t
+                    if not (paused and pause_why == "clock"):
+                        log("시계를 띄움 → 쉼(확인 2초 길게 또는 TV를 껐다 켜면 대시보드)")
+                    paused, pause_why = True, "clock"
+                else:                                  # 시계에서 확인 2초 → 대시보드로 → 다시 지킴
+                    dash_seen = t
+                    paused = False; log("시계 → 대시보드(리모컨) → 다시 지킴")
             if host and info and reachable(host, timeout=5):
                 tv = connect(host, info)
             else:
@@ -279,7 +282,9 @@ def main():
                     kind = classify(st.app_id if st else None, st.display_name if st else None)
                     v = tv_vis()
                     if first and kind == "dash":       # 서비스 재시작: 떠 있는 대시보드·시계를 덮지 않음(12-03 08:40 시계를 덮음)
-                        paused, pause_why = clock_seen > dash_seen, "clock"   # 마지막 리모컨 전환이 시계였으면 시계를 지킴(쉼)
+                        ld = (v or {}).get("loaded") or {}         # 캐스트 기기가 마지막으로 받아 간 페이지가 가장 정확(12-05 08:31
+                        paused = (ld.get("clock", 0) > ld.get("dash", 0)) if ld else (clock_seen > dash_seen)   # 켜짐 캐스트 뒤 옛 표시로 시계로 봄)
+                        pause_why = "clock"
                         log("DashCast가 이미 떠 있음(%s) → 그대로" % ("시계, 쉼" if paused else "대시보드"))
                     elif kind == "other":              # 켜자마자 다른 캐스트 앱(유튜브 캐스트 등)이 돌고 있으면 그대로
                         paused, pause_why, idle_since = True, "app", 0; log("켜졌는데 다른 앱(%s) → 쉼" % (st.display_name if st else ""))
