@@ -95,6 +95,18 @@ class ClockHidden(unittest.TestCase):
         self.assertIn("/radio.aac?", page)
 
 
+class HomeIdle(unittest.TestCase):
+    """홈 화면에 오래 두면 대시보드(12-05 00:09 유튜브를 닫고 홈 화면)."""
+    def test_home_screen_ten_minutes(self):
+        self.assertFalse(hk.home_idle("none", 1000, 1000 + hk.HOME_MIN - 1))
+        self.assertTrue(hk.home_idle("none", 1000, 1000 + hk.HOME_MIN))
+
+    def test_other_states_left_alone(self):
+        self.assertFalse(hk.home_idle("other", 1000, 99999))
+        self.assertFalse(hk.home_idle("dash", 1000, 99999))
+        self.assertFalse(hk.home_idle("none", 0, 99999))
+
+
 class CheckSwitch(unittest.TestCase):
     """리모컨으로 화면을 바꾼 뒤 지켜보기(12-03 08:41 시계로 넘어가다 앱이 닫힘)."""
     def test_app_closed_while_switching_recasts(self):

@@ -10,6 +10,7 @@
       입력 직후 가려졌으면 → 사람이 다른 앱(유튜브 등)을 연 것 → '쉼'.
   - 캐스트 앱이 화면보호기(Backdrop)면 → 다시 캐스트(쉼이 아닐 때).
   - 다른 캐스트 앱(유튜브 캐스트 등)이면 → '쉼'.
+  홈 화면(캐스트 앱 없음)이 HOME_MIN(10분) 이어지면 대시보드를 띄운다(쉼이어도, home_idle).
   '쉼'은 TV를 껐다 켜거나 대시보드 페이지가 다시 보이면 풀린다. 다른 앱 때문에 쉬는 중에 화면보호기이거나
   그 앱이 멈춰/끝나 있는 상태가 AWAY_MIN(10분) 이어져도 풀고 대시보드를 띄운다(away). 시계 쉼은 그대로.
   리모컨으로 화면을 바꾸면(대시보드 확인 짧게 → 시계, 시계 확인 2초 → 대시보드) 90초 지켜보고, 앱이 닫혔거나
@@ -41,6 +42,7 @@ LOG = os.path.join(BASE, "home_keep.log")
 EVERY = 10
 MISS_AS_OFF = 6          # 6번(약 1~2분) 연속 못 찾으면 꺼짐 — TV 와이파이가 10~20초씩 끊기기도 해서(12-03 02:00)
 BOOT_WAIT = 20           # 켜진 뒤 홈 화면이 뜰 때까지
+HOME_MIN = 600           # 홈 화면(앱 없음)이 이만큼 이어지면 대시보드로(12-05 00:09 유튜브를 닫고 홈 화면에 오래 둠)
 AWAY_MIN = 600           # 쉼 중에 화면보호기·멈춘 다른 앱이 이만큼 이어지면 대시보드로(12-03 22:09 유튜브 뒤 화면보호기)
 IDLE_MIN = 300           # 가려진 순간 입력 없던 시간이 이보다 길면 화면보호기로 봄(구글 TV 화면보호기 기본 10분 이상)
 DASHCAST = "84912283"
@@ -110,6 +112,12 @@ def clock_hidden(cv, cast_ts, now):
     if not cv or not cv.get("ts") or now - cv["ts"] > 90 or cv.get("vis") != "hidden":
         return False
     return (cv.get("hid_ts") or 0) > cast_ts + 15 and (cv.get("hid_idle") or 0) >= IDLE_MIN
+
+
+def home_idle(kind, none_since, now):
+    """(순수) 홈 화면(캐스트 앱 없음)에 HOME_MIN 넘게 있었나 → 대시보드를 띄움(쉼도 풀고).
+    홈 화면은 리모컨으로 메뉴를 보는 중일 수도 있어 바로는 안 건드리지만, 10분 넘게 앱을 안 열었으면 안 쓰는 것으로 봄."""
+    return kind == "none" and none_since > 0 and now - none_since >= HOME_MIN
 
 
 def check_switch(kind, loaded, mark, now):
@@ -212,6 +220,7 @@ def main():
     on, miss, paused, cast_ts, host, info = False, 0, False, 0, None, None
     first, clock_seen, dash_seen = True, clock_mark(), clock_mark(DASH_MARK)
     app_seen = ("?", "?")
+    none_since = 0                                       # 홈 화면(앱 없음)이 시작된 시각
     pause_why, idle_since, seen = "", 0, None                 # 쉼 까닭(clock|app), 안 보는 상태 시작 시각, 쉼 중 마지막 상태(기록용)
     pending = None                                       # (페이지 'clock'|'dash', 바꾸라고 한 시각) — check_switch로 지켜봄
     log("시작 (TV %r)" % NAME)
@@ -252,7 +261,7 @@ def main():
                         on = False; log("TV 대기(standby)")
                 elif turned_on(on, standby):
                     why = "TV 켜짐"
-                    on, paused, pending, idle_since, seen = True, False, None, 0, None
+                    on, paused, pending, idle_since, seen, none_since = True, False, None, 0, None, 0
                     log("%s (%s)" % (why, ci.host))
                     if not first:
                         time.sleep(BOOT_WAIT)          # 홈 화면이 뜰 때까지
@@ -275,6 +284,11 @@ def main():
                     if app_now != app_seen:            # 캐스트 앱이 바뀔 때마다 기록 — 화면보호기가 어떻게 보이는지 알려고(12-03 홈 버튼 = DashCast 닫힘)
                         app_seen = app_now; log("앱: %s %s (%s)" % (app_now[0], app_now[1], kind))
                     act = decide(kind, vis, paused, cast_ts)
+                    none_since = (none_since or time.time()) if kind == "none" else 0
+                    if act == "ok" and not pending and home_idle(kind, none_since, time.time()):
+                        paused, idle_since, seen, none_since = False, 0, None, 0
+                        cast_ts = cast(tv, "홈 화면 %d분 → 대시보드" % (HOME_MIN // 60))
+                        act = "ok"
                     if paused and pause_why == "app" and act == "ok" and not pending:
                         player = media_state(tv)
                         now_seen = (kind, st.display_name if st else None, player)
