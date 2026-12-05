@@ -278,11 +278,11 @@ function radioKill() {                       // 옛 재생기를 완전히 버�
   if (old) { old.id = ""; old.onerror = old.onended = null; try { old.pause(); } catch (e) {}
              old.removeAttribute("src"); try { old.load(); } catch (e) {} if (old.parentNode) old.parentNode.removeChild(old); }
 }
-function radioStart() {
-  clearTimeout(radioRetry); radioKill();
+function radioStart(why) {
+  clearTimeout(radioRetry); radioKill(); radioCt = -1; radioMoved = Date.now();
   var a = document.createElement("audio"); a.id = "radio"; a.preload = "auto"; a.volume = radioVol;
   a.onerror = a.onended = function () { if (a.id === "radio") radioAgain(); };   // 지금 재생기의 사건만
-  a.src = "/radio.aac?" + (radioSt || "") + "-" + Date.now() + (RADIO_FORCE ? "&radio=1" : "");
+  a.src = "/radio.aac?" + (radioSt || "") + "-" + Date.now() + (RADIO_FORCE ? "&radio=1" : "") + (why ? "&" + why : "");
   document.body.appendChild(a);
   try { var p = a.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
 }
@@ -546,6 +546,14 @@ function radioPoll() {
   x.send();
 }
 setInterval(radioPoll, 3000);
+// 재생이 오류 없이 멈춤(TV Wi-Fi가 느려 소리가 안 넘어옴, 12-05 10:57~11:07 YTN) → 15초 동안 재생 위치가 그대로면 새로 연결
+var radioCt = -1, radioMoved = 0;
+setInterval(function () {
+  var a = document.getElementById("radio");
+  if (!radioOn || !a || document.hidden) { radioMoved = Date.now(); return; }
+  if (a.currentTime !== radioCt) { radioCt = a.currentTime; radioMoved = Date.now(); return; }
+  if (Date.now() - radioMoved > 15000) radioStart("stall");
+}, 2000);
 // 화면보호기 막기: 보이는 영상이 재생되는 동안 브라우저가 화면을 켜 둠 → 구석에서 16x16 무음 검은 영상 반복(12-03, 시계와 같음).
 // 라디오를 안 틀 때도 대시보드가 화면보호기로 넘어가지 않게.
 (function keepAwake() {

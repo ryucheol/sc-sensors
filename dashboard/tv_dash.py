@@ -547,6 +547,7 @@ class H(BaseHTTPRequestHandler):
                 p = None
             if not first:
                 return self._send(502, "%s: 소리 없음" % st["name"], "text/plain; charset=utf-8")
+            self.connection.settimeout(30)           # TV가 30초 넘게 못 받으면(Wi-Fi 멈춤) 쓰기를 포기하고 끊음
             self.send_response(200)
             self.send_header("Content-Type", "audio/aac" if fmt == "adts" else "audio/mpeg")
             self.send_header("Cache-Control", "no-store")
