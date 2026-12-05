@@ -1,0 +1,20 @@
+[Unit]
+Description=Home Pi undervoltage watch (rpi_volt alarm, 1 s) -> power_log.csv [user service]
+After=default.target
+
+[Service]
+# 집 Pi(home-pi)용 사용자 서비스 — 농막의 power-watch.service(시스템 서비스)와 같은 스크립트.
+# 경보 파일 /sys/class/hwmon/*/in0_lcrit_alarm 은 일반 사용자도 읽으므로 sudo 불필요.
+# 집 Pi에는 telegram.env가 없어 알림은 안 가고(큐에만, 최대 200개·3일) power_log.csv 기록만 남는다.
+WorkingDirectory=/home/ryuch/smart-cabin
+ExecStart=/usr/bin/python3 /home/ryuch/smart-cabin/notify/power_watch.py
+Restart=always
+RestartSec=30
+Nice=10
+
+[Install]
+WantedBy=default.target
+
+# 설치(home-pi): ln -sf ~/smart-cabin/systemd/home-power-watch.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now home-power-watch
+# 확인: python3 notify/power_watch.py --test   기록: ~/smart-cabin/power_log.csv
