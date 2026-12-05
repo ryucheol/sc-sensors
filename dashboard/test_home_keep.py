@@ -126,6 +126,19 @@ class WakeDue(unittest.TestCase):
         self.assertFalse(hk.wake_due(None, 0, 5010))
 
 
+class Frozen(unittest.TestCase):
+    """화면보호기 = 페이지가 그리기를 멈춤(12-05 09:53 시계 fps 59.9 → 0.0, 사용자 확인)."""
+    def test_screensaver_detected(self):
+        self.assertTrue(hk.frozen({"ts": 5000, "fps": "0.0", "idle": 630}, 0, 5010))
+
+    def test_normal_or_unknown(self):
+        self.assertFalse(hk.frozen({"ts": 5000, "fps": "59.9"}, 0, 5010))
+        self.assertFalse(hk.frozen({"ts": 5000, "fps": ""}, 0, 5010))          # 뜨자마자(안 셈)
+        self.assertFalse(hk.frozen({"ts": 5000, "fps": None}, 0, 5010))
+        self.assertFalse(hk.frozen({"ts": 5000, "fps": "0.0"}, 0, 5200))       # 보고가 오래됨
+        self.assertFalse(hk.frozen({"ts": 5000, "fps": "0.0"}, 4990, 5010))    # 방금 다시 띄움
+
+
 class CheckSwitch(unittest.TestCase):
     """리모컨으로 화면을 바꾼 뒤 지켜보기(12-03 08:41 시계로 넘어가다 앱이 닫힘)."""
     def test_app_closed_while_switching_recasts(self):

@@ -10,6 +10,7 @@
       입력 직후 가려졌으면 → 사람이 다른 앱(유튜브 등)을 연 것 → '쉼'.
   - 캐스트 앱이 화면보호기(Backdrop)면 → 다시 캐스트(쉼이 아닐 때).
   - 다른 캐스트 앱(유튜브 캐스트 등)이면 → '쉼'.
+  대시보드·시계가 그리기를 멈추면(fps < 5) 화면보호기 → 다시 캐스트(frozen, 12-05 09:53 확인).
   대시보드·시계가 리모컨 입력 없이 WAKE_IDLE(9분)이면 다시 캐스트(wake_due) — 화면보호기는 캐스트 상태로도
   페이지로도 안 보이지만 캐스트가 깨우고, 뜨기 전에 다시 띄우면 안 뜸(12-05).
   홈 화면(캐스트 앱 없음)이 HOME_MIN(1분) 이어지면 대시보드를 띄운다(쉼이어도, home_idle).
@@ -141,6 +142,19 @@ def wake_due(rep, cast_ts, now):
     if not rep or not rep.get("ts") or now - rep["ts"] > 90 or rep.get("idle") is None:
         return False
     return rep["idle"] >= WAKE_IDLE and now - cast_ts >= WAKE_IDLE
+
+
+def frozen(rep, cast_ts, now):
+    """(순수) 화면보호기가 떴나: 지금 페이지(대시보드·시계)가 알린 화면 그리기 횟수(fps)가 거의 0.
+    화면보호기는 캐스트 상태(DashCast 그대로)로도 visibility(visible 그대로)로도 안 보이지만, 페이지가 그리기를 멈춤 —
+    12-05 09:53 입력 없이 10분 30초에 시계 fps 59.9 → 0.0, 사용자가 화면보호기를 확인. 방금 띄운 페이지는 아님."""
+    if not rep or not rep.get("ts") or now - rep["ts"] > 90 or rep.get("fps") in (None, ""):
+        return False
+    try:
+        fps = float(rep["fps"])
+    except (TypeError, ValueError):
+        return False
+    return fps < 5 and now - cast_ts >= 60
 
 
 def check_switch(kind, loaded, mark, now):
@@ -338,7 +352,11 @@ def main():
                     if kind == "dash" and not pending and act == "ok":   # 화면보호기 막기: 입력 없이 오래면 지금 화면을 다시 캐스트
                         clock_on = paused and pause_why == "clock"
                         rep_ = ((vis or {}).get("clock") if clock_on else vis) or {}
-                        if (not paused or clock_on) and not os.path.exists(NOWAKE):
+                        if (not paused or clock_on) and frozen(rep_, cast_ts, time.time()):
+                            url = (CLOCK_URL or "http://%s:%d/clock/" % (my_ip(ci.host), PORT)) if clock_on else None
+                            cast_ts = cast(tv, "화면보호기(그리기 멈춤 fps %s, 입력 %s초 전) → 다시 캐스트(%s)" % (
+                                rep_.get("fps"), rep_.get("idle"), "시계" if clock_on else "대시보드"), url)
+                        elif (not paused or clock_on) and not os.path.exists(NOWAKE):
                             if wake_due(rep_, cast_ts, time.time()):
                                 url = (CLOCK_URL or "http://%s:%d/clock/" % (my_ip(ci.host), PORT)) if clock_on else None
                                 cast_ts = cast(tv, "입력 없이 %d분 → 다시 캐스트(화면보호기 막기, %s)" % (
