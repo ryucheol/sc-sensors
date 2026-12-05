@@ -138,7 +138,7 @@ CLOCK_PROBE = ("<script>(function(){try{var P={coords:{latitude:%s,longitude:%s,
                # 라디오: 대시보드에서 켠 라디오를 시계에서도 계속(12-03). tv.html과 같은 /api/radio(3초마다)·/radio.aac.
                # 소리는 TV(Chromecast, UA CrKey)에서만 — 휴대폰으로 /clock/ 을 열면 화면만(주소 뒤 ?radio=1 이면 소리도).
                "(function(){if(!/CrKey/.test(navigator.userAgent)&&!/[?&]radio=1/.test(location.search))return;"
-               "var on=false,st=null,vol=1,rt=0,a=null,ct=-1,mv=0,sp=false,spT=0;"
+               "var on=false,st=null,vol=1,rt=0,a=null,ct=-1,mv=0,sp=0,spT=0;"
                "window.__rd=function(){return (a?(a.paused?'P':'p')+Math.round(a.currentTime)+'r'+a.readyState+(a.error?'e'+a.error.code:''):(on?'none':'off'))+(tts()?'t':'')};"
                "function tts(){try{return speechSynthesis.speaking||speechSynthesis.pending}catch(e){return false}}"
                "function kill(){clearTimeout(rt);if(a){var o=a;a=null;o.onerror=o.onended=null;try{o.pause()}catch(e){}"
@@ -156,8 +156,9 @@ CLOCK_PROBE = ("<script>(function(){try{var P={coords:{latitude:%s,longitude:%s,
                # 재생이 오류 없이 멈추면(TV Wi-Fi 느림, 12-05) 15초 뒤 새로 연결 — tv.html과 같음
                # 시계가 시보·뉴스를 음성(speechSynthesis)으로 읽는 동안은 기다렸다가(최대 2분), 끝나면 늘 새로 연결
                # — 12-05 11:20·11:30 YTN: 시보 뒤 연결은 살아 있는데 소리만 멈춤(재생기가 소리를 빼앗긴 채로 남음)
-               "setInterval(function(){if(!tts())spT=0;else{if(!spT)spT=Date.now();if(Date.now()-spT<120000){sp=true;mv=Date.now();return}}"
-               "if(sp){sp=false;if(on){start('tts');return}}"
+               # 음성은 문장마다 잠깐씩 쉬므로 5초 동안 조용해야 끝으로 봄(11:40 문장 사이에 다시 붙여 7초 만에 또 끊김)
+               "setInterval(function(){if(!tts())spT=0;else{if(!spT)spT=Date.now();if(Date.now()-spT<120000){sp=Date.now();mv=sp;return}}"
+               "if(sp){if(Date.now()-sp<5000){mv=Date.now();return}sp=0;if(on){start('tts');return}}"
                "if(!on||!a||document.hidden){mv=Date.now();return}"
                "if(a.currentTime!==ct){ct=a.currentTime;mv=Date.now();return}if(Date.now()-mv>15000)start('stall')},2000);"
                "poll();setInterval(poll,3000)})()</script>")
