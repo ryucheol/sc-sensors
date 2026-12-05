@@ -559,11 +559,15 @@ setInterval(radioPoll, 3000);
 })();
 // 마지막 리모컨 입력 뒤 몇 초(idle): 화면이 가려질 때 화면보호기(오래 입력 없음)인지 사람이 다른 앱을 연 것인지 가리는 데 씀(집 home_keep.py, 12-03)
 var lastInput = Date.now();
+// 화면을 그리는 횟수(초당) — 화면보호기가 덮으면 줄어드는지 보려고(visibility는 그대로 visible, 12-05)
+var rafN = 0, rafT0 = Date.now();
+(function rf() { rafN++; requestAnimationFrame(rf); })();
 var okAction = null;                                     // 집 home_dash: "clock" → 확인 짧게 = 밤 시계
 document.addEventListener("keydown", function () { lastInput = Date.now(); }, true);
 function load() {
   var x = new XMLHttpRequest();
-  x.open("GET", "/api/status?vis=" + (document.hidden ? "hidden" : "visible") + "&idle=" + Math.round((Date.now() - lastInput) / 1000) +
+  var fpsNow = Date.now(), fps = (rafN / Math.max(1, (fpsNow - rafT0) / 1000)).toFixed(1); rafN = 0; rafT0 = fpsNow;
+  x.open("GET", "/api/status?vis=" + (document.hidden ? "hidden" : "visible") + "&idle=" + Math.round((Date.now() - lastInput) / 1000) + "&fps=" + fps +
          "&t=" + Date.now() + (RADIO_FORCE ? "&radio=1" : ""));
   x.timeout = 15000;
   x.onload = function () { if (x.status === 200) { try { render(JSON.parse(x.responseText)); } catch (e) { $("upd").textContent = "표시 오류: " + e; } } };
