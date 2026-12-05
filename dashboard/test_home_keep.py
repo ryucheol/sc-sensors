@@ -106,6 +106,11 @@ class HomeIdle(unittest.TestCase):
         self.assertFalse(hk.home_idle("dash", 1000, 99999))
         self.assertFalse(hk.home_idle("none", 0, 99999))
 
+    def test_settings_screen_is_not_home(self):
+        self.assertTrue(hk.is_home("com.google.android.apps.tv.launcherx"))
+        self.assertTrue(hk.is_home(None))                          # ADB 안 됨 → 예전처럼
+        self.assertFalse(hk.is_home("com.android.tv.settings"))    # 설정 보는 중(12-05 10:12 덮음)
+
 
 class InputAgo(unittest.TestCase):
     def test_latest_of_dash_and_clock(self):

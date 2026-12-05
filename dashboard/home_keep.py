@@ -119,6 +119,34 @@ def clock_hidden(cv, cast_ts, now):
     return (cv.get("hid_ts") or 0) > cast_ts + 15 and (cv.get("hid_idle") or 0) >= IDLE_MIN
 
 
+ADB = os.path.expanduser(os.environ.get("HOME_ADB", "~/.local/bin/adb"))   # 집 TV ADB(12-05 tcpip 5555, 재부팅 전까지)
+LAUNCHERS = ("com.google.android.apps.tv.launcherx", "com.google.android.tvlauncher")
+
+
+def top_package(host):
+    """ADB로 TV 맨 앞 화면의 패키지 이름 — 안 되면 None(재부팅 뒤 5555가 닫힘 등).
+    캐스트 상태로는 설정·홈 화면이 똑같이 '앱 없음'이라 설정을 보다가 1분 뒤 대시보드에 덮였음(12-05 10:12)."""
+    if not host or not os.path.exists(ADB):
+        return None
+    import subprocess
+    s = "%s:5555" % host
+    try:
+        subprocess.run([ADB, "connect", s], capture_output=True, timeout=8)
+        out = subprocess.run([ADB, "-s", s, "shell", "dumpsys activity activities | grep -m1 topResumedActivity"],
+                             capture_output=True, text=True, timeout=8).stdout
+    except Exception:
+        return None
+    for w in out.split():
+        if "/" in w and "." in w:
+            return w.split("/")[0]
+    return None
+
+
+def is_home(pkg):
+    """(순수) ADB로 본 맨 앞 화면이 홈 화면(런처)인가. ADB가 안 되면(None) 예전처럼 홈으로 봄."""
+    return pkg is None or pkg in LAUNCHERS
+
+
 def home_idle(kind, none_since, now):
     """(순수) 홈 화면(캐스트 앱 없음)에 HOME_MIN 넘게 있었나 → 대시보드를 띄움(쉼도 풀고).
     홈 화면은 리모컨으로 메뉴를 보는 중일 수도 있어 바로는 안 건드리지만, 1분 넘게 앱을 안 열었으면 안 쓰는 것으로 봄."""
@@ -327,7 +355,8 @@ def main():
                         app_seen = app_now; log("앱: %s %s (%s)" % (app_now[0], app_now[1], kind))
                     act = decide(kind, vis, paused, cast_ts)
                     none_since = (none_since or time.time()) if kind == "none" else 0
-                    if act == "ok" and not pending and home_idle(kind, none_since, time.time()):
+                    if act == "ok" and not pending and home_idle(kind, none_since, time.time()) and \
+                            is_home(top_package(ci.host)):
                         paused, idle_since, seen, none_since = False, 0, None, 0
                         cast_ts = cast(tv, "홈 화면 %d분 → 대시보드" % (HOME_MIN // 60))
                         act = "ok"
