@@ -386,6 +386,14 @@ def status():
     }
 
 
+def radio_log(msg):                              # 라디오 중계 진단(home_dash.log, gitignore)
+    try:
+        with open(os.path.join(BASE, "home_dash.log"), "a", encoding="utf-8") as f:
+            f.write("%s %s\n" % (time.strftime("%m-%d %H:%M:%S"), msg))
+    except OSError:
+        pass
+
+
 class H(BaseHTTPRequestHandler):
     server_version = "tvdash/1"
 
@@ -518,7 +526,7 @@ class H(BaseHTTPRequestHandler):
             if _radio_n[0] >= RADIO_MAX:
                 return self._send(503, "busy", "text/plain; charset=utf-8")
             _radio_n[0] += 1
-        p = None; t_start = time.time()
+        p = None; t_start = time.time(); why = "?"; relays = 0
         try:
             try:
                 urls = [stream_url(st)] + list(st.get("alt") or [])
@@ -558,8 +566,9 @@ class H(BaseHTTPRequestHandler):
                     b = p.stdout.read1(4096)
                     if not b:                        # 중계가 끝남(KBS 서명 주소 만료 등, 12-05 10:42 시계에서 7분 30초 만에 끊김)
                         if relays >= 5 or radio_station() != sid or switched_since(t_start):
-                            break                    # → 같은 연결에 새 주소로 이어 붙임(TV는 끊기지 않음)
+                            why = "중계 끝남(이어 붙이기 안 함)"; break                    # → 같은 연결에 새 주소로 이어 붙임(TV는 끊기지 않음)
                         relays += 1
+                        radio_log("radio relay %d: %s %ds" % (relays, sid, time.time() - t_start))
                         try: p.kill(); p.wait(timeout=5)
                         except Exception: pass
                         p = None
@@ -567,21 +576,23 @@ class H(BaseHTTPRequestHandler):
                             p = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-reconnect", "1", "-reconnect_streamed", "1",
                                                   "-reconnect_delay_max", "5", "-i", stream_url(st), "-vn", "-c:a", "copy",
                                                   "-f", fmt, "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-                        except Exception:
-                            break
+                        except Exception as e:
+                            why = "이어 붙이기 실패 %s" % e; break
                         continue
                     self.wfile.write(b); got = time.time()
                 elif time.time() - got > 20:
-                    break
+                    why = "20초 소리 없음"; break
                 if time.time() - chk > 2:
                     chk = time.time()
                     if radio_station() != sid:      # 꺼졌거나 다른 방송으로 바뀜 → 끊음(페이지가 새로 연결)
-                        break
+                        why = "방송 바뀜/꺼짐"; break
                     if switched_since(t_start):     # 회선이 바뀜(uplink_failover) → 옛 회선 연결은 곧 죽으니 바로 끊고 새로
-                        break
-        except (BrokenPipeError, ConnectionResetError, OSError):
-            pass
+                        why = "회선 바뀜"; break
+        except (BrokenPipeError, ConnectionResetError, OSError) as e:
+            why = "TV가 연결 끊음(%s)" % type(e).__name__
         finally:
+            if why != "?" or time.time() - t_start > 15:   # 끊긴 까닭을 남김(12-05 10:52 시계 라디오 원인 불명)
+                radio_log("radio end: %s %s after %ds, relays=%d" % (sid, why, time.time() - t_start, relays))
             if p:
                 try: p.kill(); p.wait(timeout=5)
                 except Exception: pass
