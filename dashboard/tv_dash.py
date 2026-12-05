@@ -551,13 +551,25 @@ class H(BaseHTTPRequestHandler):
                 if not b:
                     break
                 first += b
-            chk = got = time.time()
+            chk = got = time.time(); relays = 0
             self.wfile.write(first)
             while True:                              # select로 기다려 ffmpeg가 멈춰도 2초마다 방송 바뀜을 보고,
                 if select.select([p.stdout], [], [], 2)[0]:   # 20초 넘게 소리가 없으면 끊음(동시 재생 자리 붙잡지 않게)
                     b = p.stdout.read1(4096)
-                    if not b:
-                        break
+                    if not b:                        # 중계가 끝남(KBS 서명 주소 만료 등, 12-05 10:42 시계에서 7분 30초 만에 끊김)
+                        if relays >= 5 or radio_station() != sid or switched_since(t_start):
+                            break                    # → 같은 연결에 새 주소로 이어 붙임(TV는 끊기지 않음)
+                        relays += 1
+                        try: p.kill(); p.wait(timeout=5)
+                        except Exception: pass
+                        p = None
+                        try:
+                            p = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-reconnect", "1", "-reconnect_streamed", "1",
+                                                  "-reconnect_delay_max", "5", "-i", stream_url(st), "-vn", "-c:a", "copy",
+                                                  "-f", fmt, "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                        except Exception:
+                            break
+                        continue
                     self.wfile.write(b); got = time.time()
                 elif time.time() - got > 20:
                     break
