@@ -162,6 +162,8 @@ def _icy_fetch(sid, st):
 KBS_API = "https://cfpwwwapi.kbs.co.kr/api/v1/landing/live/channel_code/%s"   # 24 = 1FM(클래식), 21 = 1라디오
 MBC_API = "https://sminiplay.imbc.com/aacplay.ashx?agent=webapp&channel=%s"     # sfm = 표준FM
 RADIO_MAX = 3
+RADIO_PREBUF_S = 2.0      # 처음 이만큼(초) 모아 한꺼번에 보냄 — 버퍼 없이 바로 틀면 처음 1초에 몇 번 끊김(12-05 집 TV)
+RADIO_PREBUF_MAX = 256 * 1024
 KBS_NOW = "https://static.api.kbs.co.kr/mediafactory/v1/schedule/onair_now?rtype=json&local_station_code=00&channel_code=%s"
 _progs = {}                                        # KBS 채널 → {"ts", "v"}
 
@@ -541,6 +543,14 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "audio/aac" if fmt == "adts" else "audio/mpeg")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
+            t0 = time.time()                         # 미리 모으기: 실시간으로만 오는 방송은 처음 버퍼가 비어 끊기므로
+            while time.time() - t0 < RADIO_PREBUF_S and len(first) < RADIO_PREBUF_MAX:   # 2초 분량을 모아 한 번에
+                if not select.select([p.stdout], [], [], max(0.05, RADIO_PREBUF_S - (time.time() - t0)))[0]:
+                    break
+                b = p.stdout.read1(4096)
+                if not b:
+                    break
+                first += b
             chk = got = time.time()
             self.wfile.write(first)
             while True:                              # select로 기다려 ffmpeg가 멈춰도 2초마다 방송 바뀜을 보고,
