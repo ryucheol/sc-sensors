@@ -124,7 +124,7 @@ CLOCK_PROBE = ("<script>(function(){try{var P={coords:{latitude:%s,longitude:%s,
                # 시계가 가려졌나(화면보호기) home-pi에 알림 → home_keep이 시계를 다시 띄움. 화면보호기 막기(wakeLock)도 시도(12-03 23:38)
                "(function(){var li=Date.now();window.addEventListener('keydown',function(){li=Date.now()},true);"
                "var rn=0,r0=Date.now();(function rf(){rn++;requestAnimationFrame(rf)})();"
-               "function rep(){var n=Date.now(),fps=(rn/Math.max(1,(n-r0)/1000)).toFixed(1);rn=0;r0=n;"
+               "function rep(){var n=Date.now(),fps=n-r0<5000?'':(rn/((n-r0)/1000)).toFixed(1);if(fps){rn=0;r0=n}"
                "try{var x=new XMLHttpRequest();x.open('GET','/api/clockvis?fps='+fps+'&vis='+(document.hidden?'hidden':'visible')+"
                "'&idle='+Math.round((Date.now()-li)/1000)+'&kv='+(function(k){return k?(k.paused?'paused':'play'+Math.round(k.currentTime)):'none'})(document.getElementById('keepawake'))+'&t='+Date.now());x.send()}catch(e){}}"
                "function wl(){try{navigator.wakeLock&&navigator.wakeLock.request('screen').catch(function(){})}catch(e){}}"
@@ -238,7 +238,7 @@ class Home(td.H):
                 vis, idle = (qs.get("vis") or ["?"])[0], int((qs.get("idle") or ["0"])[0] or 0)
                 if vis == "hidden" and _tv.get("vis") != "hidden":   # 가려진 순간의 입력 없던 시간(화면보호기 판단용)
                     _tv.update(hid_idle=idle, hid_ts=time.time())
-                _tv.update(vis=vis, idle=idle, ts=time.time(), ip=self.client_address[0], fps=(qs.get("fps") or [None])[0])
+                _tv.update(vis=vis, idle=idle, ts=time.time(), ip=self.client_address[0], fps=(qs.get("fps") or [None])[0] or None)
             here = self._is_cast() or td.radio_here(self.client_address[0], q)
             s = merge(_cabin["v"], td.radio_info(), here)
             return self._send(200, json.dumps(s, ensure_ascii=False), "application/json; charset=utf-8")
@@ -249,7 +249,7 @@ class Home(td.H):
                 c = _tv.setdefault("clock", {})
                 if vis == "hidden" and c.get("vis") != "hidden":
                     c.update(hid_idle=idle, hid_ts=time.time())
-                c.update(vis=vis, idle=idle, ts=time.time(), kv=(qs.get("kv") or ["?"])[0], fps=(qs.get("fps") or [None])[0])
+                c.update(vis=vis, idle=idle, ts=time.time(), kv=(qs.get("kv") or ["?"])[0], fps=(qs.get("fps") or [None])[0] or None)
             return self._send(200, "{}", "application/json")
         if path == "/api/tvvis":                   # 캐스트 기기 페이지가 마지막으로 알린 화면 상태
             return self._send(200, json.dumps(dict(_tv, age=round(time.time() - _tv["ts"]) if _tv.get("ts") else None)),

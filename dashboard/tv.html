@@ -566,7 +566,8 @@ var okAction = null;                                     // 집 home_dash: "cloc
 document.addEventListener("keydown", function () { lastInput = Date.now(); }, true);
 function load() {
   var x = new XMLHttpRequest();
-  var fpsNow = Date.now(), fps = (rafN / Math.max(1, (fpsNow - rafT0) / 1000)).toFixed(1); rafN = 0; rafT0 = fpsNow;
+  var fpsNow = Date.now(), fps = fpsNow - rafT0 < 5000 ? "" : (rafN / ((fpsNow - rafT0) / 1000)).toFixed(1);   // 뜨자마자는 안 셈
+  if (fps) { rafN = 0; rafT0 = fpsNow; }
   x.open("GET", "/api/status?vis=" + (document.hidden ? "hidden" : "visible") + "&idle=" + Math.round((Date.now() - lastInput) / 1000) + "&fps=" + fps +
          "&t=" + Date.now() + (RADIO_FORCE ? "&radio=1" : ""));
   x.timeout = 15000;
