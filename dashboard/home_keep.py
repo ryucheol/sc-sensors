@@ -10,6 +10,8 @@
       입력 직후 가려졌으면 → 사람이 다른 앱(유튜브 등)을 연 것 → '쉼'.
   - 캐스트 앱이 화면보호기(Backdrop)면 → 다시 캐스트(쉼이 아닐 때).
   - 다른 캐스트 앱(유튜브 캐스트 등)이면 → '쉼'.
+  대시보드·시계가 리모컨 입력 없이 WAKE_IDLE(14분)이면 다시 캐스트(wake_due) — 화면보호기는 캐스트 상태로도
+  페이지로도 안 보이지만 캐스트가 깨우고, 뜨기 전에 다시 띄우면 안 뜸(12-05).
   홈 화면(캐스트 앱 없음)이 HOME_MIN(1분) 이어지면 대시보드를 띄운다(쉼이어도, home_idle).
   '쉼'은 TV를 껐다 켜거나 대시보드 페이지가 다시 보이면 풀린다. 다른 앱 때문에 쉬는 중에 화면보호기이거나
   그 앱이 멈춰/끝나 있는 상태가 AWAY_MIN(10분) 이어져도 풀고 대시보드를 띄운다(away). 시계 쉼은 그대로.
@@ -42,6 +44,7 @@ LOG = os.path.join(BASE, "home_keep.log")
 EVERY = 10
 MISS_AS_OFF = 6          # 6번(약 1~2분) 연속 못 찾으면 꺼짐 — TV 와이파이가 10~20초씩 끊기기도 해서(12-03 02:00)
 BOOT_WAIT = 20           # 켜진 뒤 홈 화면이 뜰 때까지
+WAKE_IDLE = 840          # 리모컨 입력 없이 이만큼이면 다시 캐스트(화면보호기는 캐스트·페이지로 안 보임, 시계 위 약 14분 12-03)
 HOME_MIN = 60            # 홈 화면(앱 없음)이 이만큼 이어지면 대시보드로(12-05 00:09 유튜브를 닫고 홈 화면에 오래 둠, 10분 → 1분 12-05)
 AWAY_MIN = 600           # 쉼 중에 화면보호기·멈춘 다른 앱이 이만큼 이어지면 대시보드로(12-03 22:09 유튜브 뒤 화면보호기)
 IDLE_MIN = 300           # 가려진 순간 입력 없던 시간이 이보다 길면 화면보호기로 봄(구글 TV 화면보호기 기본 10분 이상)
@@ -128,6 +131,15 @@ def input_ago(v, now):
         if d.get("ts") and d.get("idle") is not None:
             t.append(d["ts"] - d["idle"])
     return ", 마지막 입력 %d분 전" % ((now - max(t)) // 60) if t else ""
+
+
+def wake_due(rep, cast_ts, now):
+    """(순수) 화면보호기 막기: 지금 페이지(대시보드 또는 시계)가 알린 '마지막 입력 뒤 초'가 WAKE_IDLE을 넘었나 → 다시 캐스트.
+    화면보호기는 캐스트 상태로도 페이지(visible)로도 안 보여서(12-05 09:00) 뜨기 전에 다시 띄운다 — 캐스트가 깨움.
+    새 페이지는 입력 시간이 0부터라 입력이 없으면 WAKE_IDLE마다 되풀이. 보고가 오래됐거나 다시 띄운 지 얼마 안 됐으면 아님."""
+    if not rep or not rep.get("ts") or now - rep["ts"] > 90 or rep.get("idle") is None:
+        return False
+    return rep["idle"] >= WAKE_IDLE and now - cast_ts >= WAKE_IDLE
 
 
 def check_switch(kind, loaded, mark, now):
@@ -322,6 +334,14 @@ def main():
                         url = CLOCK_URL or "http://%s:%d/clock/" % (my_ip(ci.host), PORT)
                         cast_ts = cast(tv, "시계가 가려짐(화면보호기, 입력 %s초 전)" % vis["clock"].get("hid_idle"), url)
                         act = "ok"
+                    if kind == "dash" and not pending and act == "ok":   # 화면보호기 막기: 입력 없이 오래면 지금 화면을 다시 캐스트
+                        clock_on = paused and pause_why == "clock"
+                        rep_ = ((vis or {}).get("clock") if clock_on else vis) or {}
+                        if not paused or clock_on:
+                            if wake_due(rep_, cast_ts, time.time()):
+                                url = (CLOCK_URL or "http://%s:%d/clock/" % (my_ip(ci.host), PORT)) if clock_on else None
+                                cast_ts = cast(tv, "입력 없이 %d분 → 다시 캐스트(화면보호기 막기, %s)" % (
+                                    rep_["idle"] // 60, "시계" if clock_on else "대시보드"), url)
                     if pending:
                         page, mark = pending
                         sw = check_switch(kind, ((vis or {}).get("loaded") or {}).get(page) or 0, mark, time.time())

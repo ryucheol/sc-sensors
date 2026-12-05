@@ -114,6 +114,18 @@ class InputAgo(unittest.TestCase):
         self.assertEqual(hk.input_ago(None, 5000), "")
 
 
+class WakeDue(unittest.TestCase):
+    """화면보호기 막기 — 입력 없이 14분이면 다시 캐스트(12-05 09:00 대시보드 위 화면보호기, 페이지는 visible)."""
+    def test_idle_long_recasts(self):
+        self.assertTrue(hk.wake_due({"ts": 5000, "idle": hk.WAKE_IDLE}, 0, 5010))
+        self.assertFalse(hk.wake_due({"ts": 5000, "idle": hk.WAKE_IDLE - 1}, 0, 5010))
+
+    def test_stale_or_just_cast(self):
+        self.assertFalse(hk.wake_due({"ts": 5000, "idle": 9999}, 0, 5200))          # 보고가 오래됨
+        self.assertFalse(hk.wake_due({"ts": 5000, "idle": 9999}, 4900, 5010))       # 방금 다시 띄움
+        self.assertFalse(hk.wake_due(None, 0, 5010))
+
+
 class CheckSwitch(unittest.TestCase):
     """리모컨으로 화면을 바꾼 뒤 지켜보기(12-03 08:41 시계로 넘어가다 앱이 닫힘)."""
     def test_app_closed_while_switching_recasts(self):
