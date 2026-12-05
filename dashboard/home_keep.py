@@ -17,7 +17,7 @@
   그 앱이 멈춰/끝나 있는 상태가 AWAY_MIN(10분) 이어져도 풀고 대시보드를 띄운다(away). 시계 쉼은 그대로.
   리모컨으로 화면을 바꾸면(대시보드 확인 짧게 → 시계, 시계 확인 2초 → 대시보드) 90초 지켜보고, 앱이 닫혔거나
   페이지를 안 받아 가면 캐스트로 띄움(check_switch) — 페이지가 스스로 넘어가다 DashCast가 죽기도 함(12-03 08:41).
-끄기: 표시 파일 home_keep_off 가 있으면 아무것도 안 한다.
+끄기: 표시 파일 home_keep_off 가 있으면 아무것도 안 한다. home_keep_nowake 가 있으면 9분 다시 캐스트만 안 한다(실험).
 시계: home_keep.py --clock — 밤 시계로 바꿈(대시보드에서 리모컨 확인 짧게). 표시 파일 home_keep_clock(시각)을 남겨
   지키는 쪽이 바로 '쉼'이 됨 — 시계 페이지는 화면 상태를 알리지 않아서, 그대로 두면 화면보호기 뒤 대시보드로 되돌림(12-03).
   기록: home_keep.log
@@ -35,6 +35,7 @@ NAME = os.environ.get("HOME_TV_NAME", "Cheol's GTV")
 TV_HOST = os.environ.get("HOME_TV_HOST")   # 고정 주소가 있으면(구글 TV는 와이파이 MAC을 무작위로 바꿔 .125/.155를 오감, 12-03)
 PORT = int(os.environ.get("HOME_DASH_PORT", "8080"))
 OFF = os.path.join(BASE, "home_keep_off")
+NOWAKE = os.path.join(BASE, "home_keep_nowake")   # 있으면 9분 다시 캐스트만 끔(화면보호기가 언제 뜨는지 관찰 실험, 12-05)
 CLOCK_MARK = os.path.join(BASE, "home_keep_clock")  # --clock 이 남기는 시각 → 지키는 쪽 '쉼'
 DASH_MARK = os.path.join(BASE, "home_keep_dash")    # 시계에서 확인 2초 → 대시보드(home_dash가 남김) → '쉼' 풀기
 CLOCK_AGAIN = 30         # 이 안에 또 누르면(두 번 눌림) 무시
@@ -337,7 +338,7 @@ def main():
                     if kind == "dash" and not pending and act == "ok":   # 화면보호기 막기: 입력 없이 오래면 지금 화면을 다시 캐스트
                         clock_on = paused and pause_why == "clock"
                         rep_ = ((vis or {}).get("clock") if clock_on else vis) or {}
-                        if not paused or clock_on:
+                        if (not paused or clock_on) and not os.path.exists(NOWAKE):
                             if wake_due(rep_, cast_ts, time.time()):
                                 url = (CLOCK_URL or "http://%s:%d/clock/" % (my_ip(ci.host), PORT)) if clock_on else None
                                 cast_ts = cast(tv, "입력 없이 %d분 → 다시 캐스트(화면보호기 막기, %s)" % (
