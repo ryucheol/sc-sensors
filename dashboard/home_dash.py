@@ -126,7 +126,7 @@ CLOCK_PROBE = ("<script>(function(){try{var P={coords:{latitude:%s,longitude:%s,
                "var rn=0,r0=Date.now();(function rf(){rn++;requestAnimationFrame(rf)})();"
                "function rep(){var n=Date.now(),fps=n-r0<5000?'':(rn/((n-r0)/1000)).toFixed(1);if(fps){rn=0;r0=n}"
                "try{var x=new XMLHttpRequest();x.open('GET','/api/clockvis?fps='+fps+'&vis='+(document.hidden?'hidden':'visible')+"
-               "'&idle='+Math.round((Date.now()-li)/1000)+'&kv='+(function(k){return k?(k.paused?'paused':'play'+Math.round(k.currentTime)):'none'})(document.getElementById('keepawake'))+'&t='+Date.now());x.send()}catch(e){}}"
+               "'&idle='+Math.round((Date.now()-li)/1000)+'&kv='+(function(k){return k?(k.paused?'paused':'play'+Math.round(k.currentTime)):'none'})(document.getElementById('keepawake'))+'&rd='+(window.__rd?window.__rd():'')+'&t='+Date.now());x.send()}catch(e){}}"
                "function wl(){try{navigator.wakeLock&&navigator.wakeLock.request('screen').catch(function(){})}catch(e){}}"
                "document.addEventListener('visibilitychange',function(){rep();if(!document.hidden)wl()});"
                "setInterval(rep,30000);rep();wl()})();"
@@ -138,7 +138,8 @@ CLOCK_PROBE = ("<script>(function(){try{var P={coords:{latitude:%s,longitude:%s,
                # 라디오: 대시보드에서 켠 라디오를 시계에서도 계속(12-03). tv.html과 같은 /api/radio(3초마다)·/radio.aac.
                # 소리는 TV(Chromecast, UA CrKey)에서만 — 휴대폰으로 /clock/ 을 열면 화면만(주소 뒤 ?radio=1 이면 소리도).
                "(function(){if(!/CrKey/.test(navigator.userAgent)&&!/[?&]radio=1/.test(location.search))return;"
-               "var on=false,st=null,vol=1,rt=0,a=null,ct=-1,mv=0,sp=false;"
+               "var on=false,st=null,vol=1,rt=0,a=null,ct=-1,mv=0,sp=false,spT=0;"
+               "window.__rd=function(){return (a?(a.paused?'P':'p')+Math.round(a.currentTime)+'r'+a.readyState+(a.error?'e'+a.error.code:''):(on?'none':'off'))+(tts()?'t':'')};"
                "function tts(){try{return speechSynthesis.speaking||speechSynthesis.pending}catch(e){return false}}"
                "function kill(){clearTimeout(rt);if(a){var o=a;a=null;o.onerror=o.onended=null;try{o.pause()}catch(e){}"
                "o.removeAttribute('src');try{o.load()}catch(e){}if(o.parentNode)o.parentNode.removeChild(o)}}"
@@ -153,8 +154,10 @@ CLOCK_PROBE = ("<script>(function(){try{var P={coords:{latitude:%s,longitude:%s,
                "else if(r.radio&&a&&a.paused&&!tts()){start('paused')}"
                "else if(!r.radio&&on){on=false;kill()}}catch(e){}};x.send()}"
                # 재생이 오류 없이 멈추면(TV Wi-Fi 느림, 12-05) 15초 뒤 새로 연결 — tv.html과 같음
-               # 시계가 시보·뉴스를 음성(speechSynthesis)으로 읽는 동안은 기다렸다가, 끝나면 바로 새로 연결(12-05 11:20 YTN 끊김)
-               "setInterval(function(){if(tts()){sp=true;mv=Date.now();return}if(sp){sp=false;if(on&&(!a||a.paused||a.currentTime===ct)){start('tts');return}}"
+               # 시계가 시보·뉴스를 음성(speechSynthesis)으로 읽는 동안은 기다렸다가(최대 2분), 끝나면 늘 새로 연결
+               # — 12-05 11:20·11:30 YTN: 시보 뒤 연결은 살아 있는데 소리만 멈춤(재생기가 소리를 빼앗긴 채로 남음)
+               "setInterval(function(){if(!tts())spT=0;else{if(!spT)spT=Date.now();if(Date.now()-spT<120000){sp=true;mv=Date.now();return}}"
+               "if(sp){sp=false;if(on){start('tts');return}}"
                "if(!on||!a||document.hidden){mv=Date.now();return}"
                "if(a.currentTime!==ct){ct=a.currentTime;mv=Date.now();return}if(Date.now()-mv>15000)start('stall')},2000);"
                "poll();setInterval(poll,3000)})()</script>")
@@ -255,7 +258,8 @@ class Home(td.H):
                 c = _tv.setdefault("clock", {})
                 if vis == "hidden" and c.get("vis") != "hidden":
                     c.update(hid_idle=idle, hid_ts=time.time())
-                c.update(vis=vis, idle=idle, ts=time.time(), kv=(qs.get("kv") or ["?"])[0], fps=(qs.get("fps") or [None])[0] or None)
+                c.update(vis=vis, idle=idle, ts=time.time(), kv=(qs.get("kv") or ["?"])[0], fps=(qs.get("fps") or [None])[0] or None,
+                         rd=(qs.get("rd") or [""])[0])          # 라디오 재생기: P멈춤/p재생 위치 r준비 e오류 t음성중
             return self._send(200, "{}", "application/json")
         if path == "/api/tvvis":                   # 캐스트 기기 페이지가 마지막으로 알린 화면 상태
             return self._send(200, json.dumps(dict(_tv, age=round(time.time() - _tv["ts"]) if _tv.get("ts") else None)),
