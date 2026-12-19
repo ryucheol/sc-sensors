@@ -53,6 +53,26 @@ class StatusText(unittest.TestCase):
         self.assertIn("예상시작", scp.status_text())
 
 
+class ArrivalStartText(unittest.TestCase):
+    """12-20: 예고만 보여 계속 '지금'으로 밀려 보이던 문제 — 실제 판단(est) 먼저."""
+    def test_est_then_pred(self):
+        now = time.mktime((2026, 12, 20, 2, 20, 0, 0, 0, -1)); arr = now + 10.67 * 3600
+        s = {"arrival_start_est": arr - 9.78 * 3600, "arrival_lead_h": 9.78,
+             "arrival_start_pred": now - 60, "arrival_lead_pred_h": 12.0, "arrival_tin_pred": 5.4}
+        t = scp.arrival_start_text(s, now)
+        self.assertTrue(t.startswith("예상시작 12-20 03:13(실제 판단, 선행 9.8h)"), t)
+        self.assertIn("보수 예고로는 지금 시작(선행 12.0h 상한)", t)
+
+    def test_close_pred_hidden_and_due(self):
+        now = time.mktime((2026, 12, 20, 2, 20, 0, 0, 0, -1))
+        t = scp.arrival_start_text({"arrival_start_est": now + 3600, "arrival_start_pred": now + 3000}, now)
+        self.assertNotIn("보수", t)
+        self.assertIn("예상시작 곧", scp.arrival_start_text({"arrival_start_est": now - 30}, now))
+        t = scp.arrival_start_text({"arrival_start_pred": now + 7200, "arrival_lead_pred_h": 5, "arrival_tin_pred": 6}, now)
+        self.assertTrue(t.startswith("예상시작 보수 예고 12-20 04:20"), t)
+        self.assertEqual(scp.arrival_start_text({}, now), "")
+
+
 class SheetPoll(unittest.TestCase):
     def test_due(self):
         self.assertTrue(scp.due_now("comfort", 4, "wlan0"))

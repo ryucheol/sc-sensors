@@ -370,7 +370,7 @@ function render(d) {
   var note = [];
   if (h.arrival && h.arrival.ts) {
     var a = h.arrival;
-    note.push("도착 예약 " + hm(a.ts) + " · " + f1(a.target) + "°C" + (h.arrival_start_pred || h.arrival_start_est ? " · 예열 " + hm(h.arrival_start_pred || h.arrival_start_est) + " 시작 예정" : ""));
+    note.push("도착 예약 " + hm(a.ts) + " · " + f1(a.target) + "°C" + (h.arrival_start_est || h.arrival_start_pred ? " · 예열 " + hm(h.arrival_start_est || h.arrival_start_pred) + " 시작 예정" : ""));
   }
   if (h.heater_ok === false) note.push("⚠ 히터 응답 없음");
   if (h.manual) note.push("수동: " + (typeof h.manual === "string" ? h.manual : JSON.stringify(h.manual)));

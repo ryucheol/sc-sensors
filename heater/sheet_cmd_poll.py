@@ -272,12 +272,9 @@ def status_text():
             started = preheat_started(st)
             if started:   # 예열이 이미 시작됨 → 예고 대신 실제 시작 시각
                 parts.append("예열 중(%s 시작)" % datetime.datetime.fromtimestamp(started).strftime("%m-%d %H:%M"))
-            elif s.get("arrival_start_pred"):   # 실내가 예보대로 식는 것까지 반영한 예고(표시용)
-                parts.append("예상시작 %s(그때 실내 약 %s°C, 선행 %.1fh)" % (
-                    datetime.datetime.fromtimestamp(s["arrival_start_pred"]).strftime("%m-%d %H:%M"),
-                    s.get("arrival_tin_pred"), s.get("arrival_lead_pred_h") or 0))
-            elif s.get("arrival_start_est"):
-                parts.append("예상시작 %s" % datetime.datetime.fromtimestamp(s["arrival_start_est"]).strftime("%m-%d %H:%M"))
+            else:
+                t = arrival_start_text(s, time.time())
+                if t: parts.append(t)
         except Exception: pass
     if s.get("updated"):
         try:
@@ -535,6 +532,29 @@ def netlog_cmd(toks):
     if not os.path.isdir(nl.LOGDIR):
         txt += "\n(기록 서비스 미설치: sudo bash scripts/install_net_log.sh)"
     return "완료", txt[-1500:]
+
+
+def arrival_start_text(s, now):
+    """도착 예약 예열 시작 표시(순수). 켜는 기준은 제어기의 arrival_start_est(실측 실내·예보 최저로 매분 계산)라 그것을 먼저,
+    실내가 예보대로 식는 것까지 시뮬레이션한 예고(arrival_start_pred, 더 보수적)는 15분 넘게 다를 때만 참고로 붙인다.
+    (12-20: 예고만 보여 주어 '02:14 → 02:18 → 02:19'처럼 계속 지금으로 밀려 보였는데 실제 시작은 03:13이었다)"""
+    hm = lambda t: datetime.datetime.fromtimestamp(t).strftime("%m-%d %H:%M")
+    est, pred = s.get("arrival_start_est"), s.get("arrival_start_pred")
+    out = ""
+    if est:
+        lead = s.get("arrival_lead_h")
+        lt = ", 선행 %.1fh" % lead if lead else ""
+        out = ("예상시작 %s(실제 판단%s)" % (hm(est), lt)) if est > now else ("예상시작 곧(계산 %s%s)" % (hm(est), lt))
+    if pred and (not est or abs(pred - est) >= 900):
+        lp = s.get("arrival_lead_pred_h") or 0
+        tin = s.get("arrival_tin_pred")
+        cap = " 상한" if lp >= 11.99 else ""
+        if pred <= now + 60:
+            ptxt = "보수 예고로는 지금 시작(선행 %.1fh%s)" % (lp, cap)
+        else:
+            ptxt = "보수 예고 %s(그때 실내 약 %s°C, 선행 %.1fh%s)" % (hm(pred), tin, lp, cap)
+        out = (out + " · " + ptxt) if out else ("예상시작 %s" % ptxt)
+    return out
 
 
 def _lights():

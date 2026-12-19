@@ -23,6 +23,17 @@ class HeaterRow(unittest.TestCase):
         self.assertEqual(r["hum"], "ON 1812W")
         self.assertEqual(r["volt"], "11-21 10:00 23.5°C · 예상 시작 11-21 00:00")
 
+    def test_arrival_est_first(self):
+        """12-20: 켜는 기준(est)을 먼저, 보수 예고(pred)는 15분 넘게 다를 때만 괄호로."""
+        arr = time.mktime((2026, 12, 20, 13, 0, 0, 0, 0, -1)); now = time.mktime((2026, 12, 20, 2, 20, 0, 0, 0, -1))
+        st = {"mode": "frost", "on": 3, "off": 5, "source": "cmd", "since": now - 86400, "arrival": {"ts": arr, "target": 23.0}}
+        r = g.heater_row(st, {"relay": False, "arrival_start_est": arr - 9.78 * 3600, "arrival_start_pred": now - 60}, 36, now)
+        self.assertEqual(r["volt"], "12-20 13:00 23.0°C · 예상 시작 12-20 03:13 (보수 예고 지금)")
+        r = g.heater_row(st, {"relay": False, "arrival_start_est": arr - 9.78 * 3600, "arrival_start_pred": arr - 9.7 * 3600}, 36, now)
+        self.assertEqual(r["volt"], "12-20 13:00 23.0°C · 예상 시작 12-20 03:13")
+        r = g.heater_row(st, {"relay": False, "arrival_start_est": now - 30}, 36, now)
+        self.assertEqual(r["volt"], "12-20 13:00 23.0°C · 예상 시작 곧")
+
     def test_fan(self):
         t0 = time.mktime((2026, 11, 21, 13, 47, 0, 0, 0, -1))
         up = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t0))
