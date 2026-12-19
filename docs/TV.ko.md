@@ -34,3 +34,13 @@
 - QD-Mini LED = CSOT LCD 패널 + Mini LED 백라이트(중국산 LED 칩이 주로 쓰임) + 퀀텀닷 층. 핵심 부품이 대부분 중국산이다.
 - 확인 방법: TV 뒷면 라벨이나 서비스 메뉴의 패널 코드(뒷판 열기는 보증 때문에 비추천).
 - 출처: [Evertiq 2025-04-03](https://evertiq.com/news/2025-04-03-lg-displays-guangzhou-lcd-plant-officially-transferred-to-csot), [TrendForce 2025-03-25](https://www.trendforce.com/news/2025/03/25/news-tcl-csot-completes-equity-acquisition-of-lgd-guangzhou-panel-and-module-factories/), [TCL C6KS](https://www.tcl.com/in/en/tvs/c6ks), [TCL 75Q6C(인도)](https://www.tcl.com/in/en/tvs/75q6c)
+
+## 5. 일본판 사양(가카쿠닷컴, 12-19)
+일본에서 75Q6C는 **아마존 재팬 전용 모델**이고 매장판은 사양이 사실상 같은 75C6K다([beiznotes](https://beiznotes.org/75c6k-vs-75q6c/)). [가카쿠닷컴 사양](https://kakaku.com/item/K0001684362/spec/)에서 우리 기록에 없던 것:
+- 120Hz(倍速), HDMI 2.1 기능: eARC·VRR·ALLM·**4K 144Hz**(게임). 노트북 연결은 노트북 쪽 HDMI 2.0 한계로 4K 60Hz.
+- HDR: HDR10, HDR10+, Dolby Vision(IQ·Gaming 포함), HLG. 화질 엔진 AiPQ 3.0.
+- 스피커 40W, Dolby Atmos.
+- **소비전력 최대 300W, 대기 0.5W, 연간 173kWh**(일본 기준 사용 시간 가정). 농사용 전기 kWh당 약 90원이면 대시보드를 한 시간 띄워도 대략 10~20원.
+- 스탠드 포함 1670×1034×345mm, 23.5kg.
+- 일본판은 HDMI 3단자, 일본 방송 튜너. 국내판은 HDMI 4번(eARC)을 쓰고 있어 단자 구성이 다를 수 있다.
+- 가격(일본 아마존): 2026-08-11 ¥159,799, 10-13 ¥198,000, 12월 가카쿠닷컴 최저 ¥134,800(날짜 불명). 국내 구매가 1,196,140원(설치 포함)은 비슷하거나 더 싼 편.
