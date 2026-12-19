@@ -27,3 +27,10 @@
 - [ ] **TCL코리아 고객센터**에 시리얼 번호(뒷면 라벨 또는 설정 → 시스템 → 정보)로 "75Q6C, 쿠팡 구매, 정식 A/S 대상인지, 보증 기간(본체·패널)" 문의.
 - [ ] 결과를 이 절에 적는다(보증 끝나는 날, A/S 전화번호).
 - 참고: 국내 소비자의 장기 내구성 평가는 아직 자료가 적고, 해외 후기에는 패널 불량·A/S 지연 불만이 있다(12-02 검색). 처음 몇 달 안에 흰·회·검정 전체 화면으로 얼룩과 줄을 한 번 확인해 두면 좋다.
+
+## 4. 패널은 어디서 만들었나 (12-19 조사, 추정)
+- **제조사: TCL 계열 CSOT(화싱광전)일 가능성이 매우 높다.** 형제 모델(C6KS) 공식 페이지에 "TCL CSOT HVA 패널"이 적혀 있다. Q6C 페이지에는 패널 제조사가 없고 75인치 분해 자료도 찾지 못해 확정은 아니다.
+- **옛 LG디스플레이 광저우 공장(8.5세대 LCD)**은 CSOT가 2025-04 인수를 마치고 **T11**로 이름을 바꿨다(약 108억 위안, 55인치 이상 TV 패널 위주). 다만 75인치는 10.5~11세대 원판에서 자르는 것이 효율적이라, 선전의 CSOT 11세대 라인(T6·T7)에서 나왔을 가능성이 더 크다(공장별 모델 자료 없음, 추정).
+- QD-Mini LED = CSOT LCD 패널 + Mini LED 백라이트(중국산 LED 칩이 주로 쓰임) + 퀀텀닷 층. 핵심 부품이 대부분 중국산이다.
+- 확인 방법: TV 뒷면 라벨이나 서비스 메뉴의 패널 코드(뒷판 열기는 보증 때문에 비추천).
+- 출처: [Evertiq 2025-04-03](https://evertiq.com/news/2025-04-03-lg-displays-guangzhou-lcd-plant-officially-transferred-to-csot), [TrendForce 2025-03-25](https://www.trendforce.com/news/2025/03/25/news-tcl-csot-completes-equity-acquisition-of-lgd-guangzhou-panel-and-module-factories/), [TCL C6KS](https://www.tcl.com/in/en/tvs/c6ks), [TCL 75Q6C(인도)](https://www.tcl.com/in/en/tvs/75q6c)
