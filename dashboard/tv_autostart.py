@@ -12,6 +12,8 @@ import os, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import adb_fix   # noqa: E402
 TV = os.environ.get("TV_ADB", "10.42.0.14:5555")
 OFF = os.path.join(BASE, "tv_autostart_off")
 LOG = os.path.join(BASE, "tv_autostart.log")
@@ -34,6 +36,7 @@ def adb_state():
     """(wakefulness, 맨 앞 패키지) 또는 (None, None)."""
     try:
         subprocess.run(["adb", "connect", TV], capture_output=True, timeout=10)
+        adb_fix.ensure(TV, log)                   # 'unauthorized'로 굳었으면 다시 붙임(12-20)
         r = subprocess.run(["adb", "-s", TV, "shell",
                             "dumpsys power | grep -m1 mWakefulness=; dumpsys activity activities | grep -m1 mResumedActivity"],
                            capture_output=True, text=True, timeout=15)

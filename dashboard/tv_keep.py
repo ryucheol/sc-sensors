@@ -52,6 +52,8 @@ def tv_state():
     """(맨 앞 패키지, wakefulness) 또는 None(adb 안 됨)."""
     try:
         subprocess.run(["adb", "connect", TV], capture_output=True, text=True, timeout=15)
+        import adb_fix
+        adb_fix.ensure(TV, log)                   # 'unauthorized'로 굳었으면 다시 붙임(12-20)
         rc, out = adb("shell", "dumpsys activity activities | grep -m1 mResumedActivity; "
                                "dumpsys power | grep -m1 mWakefulness=")
     except Exception:
