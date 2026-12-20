@@ -23,6 +23,33 @@ class Autostart(unittest.TestCase):
         self.assertTrue(ta.turned_on(prev, "Awake"))          # 다시 켜면 감지
         self.assertEqual(ta.next_prev(prev, "Awake", f), ("Awake", 0))
 
+    def test_home_return_recasts_after_wait(self):
+        H, YT = ta.HOME_PKG, "com.google.android.youtube.tv"
+        st, fire = ta.home_tick(None, "Awake", H, 0)
+        self.assertEqual((st, fire), (None, False))           # 처음부터 홈이면 안 띄움
+        st, _ = ta.home_tick(st, "Awake", YT, 10)
+        self.assertEqual(st, "app")
+        st, fire = ta.home_tick(st, "Awake", H, 100)          # 홈 복귀 → 시계 시작
+        self.assertEqual((st, fire), (100, False))
+        st, fire = ta.home_tick(st, None, None, 130)           # ADB 끊김은 그대로
+        self.assertEqual((st, fire), (100, False))
+        st, fire = ta.home_tick(st, "Awake", "com.android.systemui", 140)
+        self.assertEqual((st, fire), (100, False))            # 볼륨 막 등은 무시
+        st, fire = ta.home_tick(st, "Awake", H, 159)
+        self.assertFalse(fire)
+        st, fire = ta.home_tick(st, "Awake", H, 160)          # 1분 → 캐스트 한 번
+        self.assertTrue(fire)
+        st, fire = ta.home_tick(st, "Awake", H, 300)
+        self.assertFalse(fire)                                # 다시는 안 띄움
+
+    def test_home_return_cancelled(self):
+        H, YT = ta.HOME_PKG, "com.google.android.youtube.tv"
+        st, _ = ta.home_tick("app", "Awake", H, 0)
+        st, _ = ta.home_tick(st, "Awake", YT, 30)             # 1분 안에 다른 앱 → 취소
+        self.assertEqual(st, "app")
+        st, _ = ta.home_tick(st, "Asleep", None, 40)          # TV 끄면 초기화
+        self.assertIsNone(st)
+
 
 class Keep(unittest.TestCase):
     def test_unknown_foreground_is_skip(self):
