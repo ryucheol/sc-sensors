@@ -527,7 +527,9 @@ def heater_row(st, hs, backstop_h, now, fan=None):
     if arr.get("ts"):
         res = "%s %s°C" % (hm(arr["ts"]), arr.get("target", "?"))
         est, pred = hs.get("arrival_start_est"), hs.get("arrival_start_pred")
-        if est:                     # 켜는 기준(제어기 매분 계산)을 먼저, 보수 예고는 15분 넘게 다를 때만(12-20)
+        if st.get("source") == "arrival" and m == "comfort" and st.get("since"):   # 예열이 이미 시작됨(12-20: '예상 시작 09:52'로 보이던 것)
+            res += " · 예열 중(%s 시작)" % hm(st["since"])
+        elif est:                     # 켜는 기준(제어기 매분 계산)을 먼저, 보수 예고는 15분 넘게 다를 때만(12-20)
             res += " · 예상 시작 %s" % (hm(est) if est > now else "곧")
             if pred and abs(pred - est) >= 900:
                 res += " (보수 예고 %s)" % (hm(pred) if pred > now + 60 else "지금")

@@ -34,6 +34,12 @@ class HeaterRow(unittest.TestCase):
         r = g.heater_row(st, {"relay": False, "arrival_start_est": now - 30}, 36, now)
         self.assertEqual(r["volt"], "12-20 13:00 23.0°C · 예상 시작 곧")
 
+    def test_arrival_started(self):
+        arr = time.mktime((2026, 12, 20, 13, 0, 0, 0, 0, -1)); since = time.mktime((2026, 12, 20, 3, 6, 0, 0, 0, -1))
+        st = {"mode": "comfort", "on": 23, "off": 23.5, "source": "arrival", "since": since, "arrival": {"ts": arr, "target": 23.0}}
+        r = g.heater_row(st, {"relay": True, "watt": 1860, "arrival_start_est": since + 24000}, 36, since + 21600)
+        self.assertEqual(r["volt"], "12-20 13:00 23.0°C · 예열 중(12-20 03:06 시작)")
+
     def test_fan(self):
         t0 = time.mktime((2026, 11, 21, 13, 47, 0, 0, 0, -1))
         up = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t0))
