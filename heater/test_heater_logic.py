@@ -196,6 +196,32 @@ class PreheatLearn(unittest.TestCase):
         self.assertEqual(st["preheat_k"], [1.25])
         self.assertTrue(any("비율 1.25" in m for m in logs))
 
+    def _sun_run(self, sun_w):
+        """6h 예열 동안 매분 sun_w(W)를 넣고, 7h 예측 대비 6h에 도달."""
+        cfg = self._cfg(); t0 = 1_800_000_000
+        st = {"mode": "comfort", "source": "arrival", "on": 23, "off": 23.5, "preheat_k": [1.1],
+              "preheat_run": {"start": t0, "lead_h": 7.5, "t_in": 6, "target": 23, "arr_ts": t0 + 8 * 3600, "capped": False}}
+        logs = []
+        for m in range(1, 6 * 60 + 1):
+            t = t0 + m * 60; tin = 22.0 if m < 360 else 23.1
+            logs += hc.schedule_step(cfg, st, tin, 0.0, datetime.datetime.fromtimestamp(t), t, sun_w=sun_w)[1]
+        return st, logs
+
+    def test_sunny_preheat_not_learned(self):
+        st, logs = self._sun_run(800.0)            # 6h × 0.8kW = 4.8kWh 볕
+        self.assertNotIn("preheat_run", st)
+        self.assertEqual(st["preheat_k"], [1.1])   # 계수 그대로
+        self.assertTrue(st["preheat_hist"][-1]["sunny"])
+        self.assertAlmostEqual(st["preheat_hist"][-1]["sun_kwh"], 4.8, delta=0.1)
+        self.assertTrue(any("볕 든 예열" in m for m in logs))
+
+    def test_cloudy_preheat_learned(self):
+        st, logs = self._sun_run(100.0)            # 0.6kWh < 1.0 → 학습
+        self.assertEqual(st["preheat_k"], [1.1, 0.8])
+        self.assertFalse(st["preheat_hist"][-1]["sunny"])
+        st, _ = self._sun_run(None)                # 일사 모름 → 예전처럼 학습
+        self.assertEqual(st["preheat_k"], [1.1, 0.8])
+
     def test_capped_not_learned_and_mode_change_drops(self):
         cfg = self._cfg(); t0 = 1_800_000_000
         st = {"mode": "comfort", "source": "arrival", "on": 23.5, "off": 24,

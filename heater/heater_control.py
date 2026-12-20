@@ -330,6 +330,10 @@ def default_state(cfg):
 
 LEARN_KEEP = 5            # 최근 예열 몇 번을 볼지
 LEARN_MIN, LEARN_MAX = 0.8, 1.6   # 학습 계수 범위(한 번의 이상한 예열로 크게 흔들리지 않게)
+# 볕 든 예열은 학습에서 뺀다(12-20): 해가 데워 준 만큼 비율이 작게 나와(0.8) 흐린 날 예열을 늦게 만든다.
+# 예열 중 '지금 시각 하늘 상태 × 맑은 날 곡선'을 적분한 추정 일사(kWh)가 이 값 이상이면 기록만 하고 계수엔 안 넣음.
+# 맑은 날 아침 08:30~11시 ≈ 2.9kWh, 흐림(SKY 4) ≈ 0.4kWh, 밤에 끝난 예열 = 0.
+SUN_SKIP_KWH = 1.0
 
 
 def learn_key(model):
@@ -403,9 +407,9 @@ def predict_arrival_start(cfg, st, t_in, now_ts, series, t_out_now=None, P=None,
         s += step
     return arr_ts, round(T, 1), 0.0
 
-def schedule_step(cfg, st, t_in, t_out, dtn, tnow, P=None, t_out_fc=None, aux_w=0.0):
+def schedule_step(cfg, st, t_in, t_out, dtn, tnow, P=None, t_out_fc=None, aux_w=0.0, sun_w=None):
     """스케줄 판단(순수): 도착 예약 / 금요일 예열 / 노쇼 복귀 / 안전 백스톱. st를 제자리 수정, (changed, 로그메시지목록) 반환.
-       t_out_fc = 지금~도착 사이 예보 최저(없으면 현재 외기)."""
+       t_out_fc = 지금~도착 사이 예보 최저(없으면 현재 외기). sun_w = 지금 추정 일사 이득(W, solar_w scale 1; 모르면 None)."""
     p = cfg["preheat"]; changed = False; logs = []
     # ── 도착 예약("도착 16:00"): 예보 최저·실측 단 W로 역산한 시작 시각이 되면 난방(source=arrival) ──
     arr = st.get("arrival")
@@ -434,8 +438,15 @@ def schedule_step(cfg, st, t_in, t_out, dtn, tnow, P=None, t_out_fc=None, aux_w=
         if st.get("source") != "arrival" or st.get("mode") != "comfort":
             st.pop("preheat_run", None); changed = True       # 도중에 사람이 모드를 바꿈 → 이번 예열은 학습 안 함
             logs.append("예열 학습 생략: 목표 도달 전에 모드가 바뀜")
+        if sun_w is not None and st.get("preheat_run"):   # 예열 중 추정 일사 적분(볕 든 예열 판별용)
+            last = run.get("sun_ts", run["start"]); dts = tnow - last
+            if 0 < dts <= 600: run["sun_wh"] = round(run.get("sun_wh", 0.0) + max(0.0, sun_w) * dts / 3600.0, 1)
+            run["sun_ts"] = tnow
+        if not st.get("preheat_run"):
+            pass
         elif t_in is not None and t_in >= run["target"]:
             actual_h = (tnow - run["start"]) / 3600.0
+            sun_kwh = run.get("sun_wh", 0.0) / 1000.0; sunny = sun_kwh >= SUN_SKIP_KWH
             late_min = (tnow - run["arr_ts"]) / 60.0
             msg = "예열 목표 도달: %.1fh 걸림(예측 %.1fh%s%s), 도착 시각 대비 %+.0f분" % (
                 actual_h, run["lead_h"], ", 상한에 걸림" if run.get("capped") else "",
@@ -447,15 +458,18 @@ def schedule_step(cfg, st, t_in, t_out, dtn, tnow, P=None, t_out_fc=None, aux_w=
             st["preheat_hist"] = ((st.get("preheat_hist") or []) + [{
                 "start": run["start"], "actual_h": round(actual_h, 2), "lead_h": run["lead_h"], "lead2_h": run.get("lead2_h"),
                 "t_in": run.get("t_in"), "target": run["target"], "model": run.get("model"),
-                "solar_start": run.get("solar_start")}])[-20:]
+                "solar_start": run.get("solar_start"), "sun_kwh": round(sun_kwh, 2), "sunny": sunny}])[-20:]
             rmodel = "2node" if run.get("model") == "2node" else "1node"
-            if not run.get("capped") and run["lead_h"] > 0.3:
+            if sunny:
+                msg += " → 볕 든 예열(추정 일사 %.1fkWh)이라 비율 %.2f는 기록만, 학습 계수엔 안 넣음(지금 %.2f배)" % (
+                    sun_kwh, actual_h / run["lead_h"] if run["lead_h"] > 0 else float("nan"), learned_factor(st, rmodel))
+            elif not run.get("capped") and run["lead_h"] > 0.3:
                 k = actual_h / run["lead_h"]; key = learn_key(rmodel)
                 st[key] = ((st.get(key) or []) + [round(k, 3)])[-LEARN_KEEP:]
                 msg += " → 비율 %.2f 기록, 다음 여유 계수 %.2f배" % (k, learned_factor(st, rmodel))
             elif run.get("capped") and late_min > 0:
                 msg += " → 상한(max_lead_hours) 때문에 늦음: 상한을 늘리거나 보조 히터 확인"
-            if run.get("lead2_h") and rmodel != "2node" and not run.get("capped2"):   # 그림자: 2노드 비율도 쌓아 둔다
+            if run.get("lead2_h") and rmodel != "2node" and not run.get("capped2") and not sunny:   # 그림자: 2노드 비율도 쌓아 둔다
                 st["preheat_k2"] = ((st.get("preheat_k2") or []) + [round(actual_h / run["lead2_h"], 3)])[-LEARN_KEEP:]
             st.pop("preheat_run", None); changed = True
             logs.append(msg)
@@ -698,7 +712,11 @@ def main():
                 t_mass = mass_step(t_mass, t_in, t_out, (_tm_now - t_mass_ts) if t_mass_ts else 0.0, p2_cfg(cfg))
                 t_mass_ts = _tm_now
             st["t_mass"] = round(t_mass, 2) if t_mass is not None else None
-            changed, slogs = schedule_step(cfg, st, t_floor_est, t_out, datetime.datetime.now(), now(), p_pre, _t_fc, aux_pre)
+            _sun_w = None
+            if st.get("preheat_run"):
+                try: _sun_w = solar_w(now(), json.load(open(FORECAST)).get("hourly") or [])
+                except Exception: _sun_w = None
+            changed, slogs = schedule_step(cfg, st, t_floor_est, t_out, datetime.datetime.now(), now(), p_pre, _t_fc, aux_pre, _sun_w)
             arr_start, arr_lead = arrival_plan(cfg, st, t_floor_est, _t_fc if _t_fc is not None else t_out, p_pre, aux_pre) if st.get("arrival") else (None, None)
             arr_lead2 = (arrival_plan(cfg, st, t_floor_est, _t_fc if _t_fc is not None else t_out, p_pre, aux_pre, "2node")[1]
                          if st.get("arrival") and preheat_model(cfg) != "2node" else None)
