@@ -89,6 +89,15 @@ class Decide(unittest.TestCase):
         on, why, _ = fc.decide(N, C, {"mode": "sleep", "relay": False}, cold, {}, {}, False, present=True)
         self.assertTrue(on); self.assertIn("취침", why)        # 지금 기본: 차 3.0 >= 2.0 이면 취침에도 켬
 
+    def test_countdown_plan(self):
+        c = dict(fc.DEFAULTS)
+        self.assertEqual(fc.countdown_plan(True, 0, None, N, c), 1800)          # 켰는데 타이머 없음 → 30분
+        self.assertIsNone(fc.countdown_plan(True, 1800, N - 300, N, c))         # 5분 전에 걸었음 → 그대로
+        self.assertEqual(fc.countdown_plan(True, 1800, N - 600, N, c), 1800)    # 10분 지남 → 다시 걸기
+        self.assertEqual(fc.countdown_plan(False, 1800, N - 60, N, c), 0)       # 꺼졌는데 남아 있음 → 지움
+        self.assertIsNone(fc.countdown_plan(False, 0, None, N, c))
+        self.assertIsNone(fc.countdown_plan(True, 0, None, N, dict(c, countdown_min=0)))   # 끔 설정
+
     def test_temps_from_staleness(self):
         lat = {"내부1층": {"temp": 24.0, "time_ms": (N - 60) * 1000}, "다락": {"temp": 26.0, "time_ms": (N - 3600) * 1000}}
         self.assertEqual(fc.temps_from(lat, N, 10), {"floor": 24.0, "attic": None, "out": None})

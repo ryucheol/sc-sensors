@@ -13,6 +13,10 @@
       — 에어컨 냉기는 1층에 고이고 다락은 더우니 섞어 준다(에어컨 상태는 아직 모름 → 온도차로 판단).
 수동: 텔레그램/시트 '선풍기 켜|꺼|자동' → fan_cmd.json. 켜/꺼는 manual_hold_h 시간 유지 후 자동으로 돌아감.
 기록: 실제로 켜져 있으면 fan_on 파일을 만든다(열모델 로그의 fan 열이 이것을 읽음), 상태는 fan_status.json.
+자체 꺼짐 타이머(사용자 12-20): 켜 둘 때 플러그의 카운트다운(DP 9)을 countdown_min(30)분으로 걸고 10분마다 다시 건다.
+      Pi가 죽거나 연락이 끊기면 플러그가 스스로 꺼진다(11-29 Pi 재부팅 뒤 3주간 켜진 채 남은 사례). 0이면 안 씀.
+      DP 9의 남은 시간은 늦게 반영될 때가 있어(건 직후엔 건 값 그대로) 마지막으로 건 시각(fan_state.json cd_ts)으로 판단. 꺼져 있을 때 타이머가
+      남아 있으면 0으로 지운다(꺼진 상태에서 끝나면 오히려 켜지므로).
 기기: tuya_keys.json 의 name "Fan"(type shelly 도 가능 — shelly_plug.make_device).
 설정: heater_config.json "fan": {"enabled":true,"on_delta":1.0,"off_delta":0.3,"require_heater":false,"run_after_min":5,
                                   "modes":["comfort"],"manual_hold_h":4,"sensor_stale_min":10}
@@ -30,7 +34,8 @@ P = {k: os.path.join(BASE, v) for k, v in {
 DEFAULTS = {"enabled": True, "on_delta": 1.0, "off_delta": 0.3, "require_heater": False, "run_after_min": 5,
             "modes": ["comfort"], "manual_hold_h": 4, "sensor_stale_min": 10,
             "hot_on_c": 28.0, "hot_off_c": 27.0, "hot_need_presence": True, "summer_out_c": 22.0,
-            "sleep_on_delta": 2.0, "sleep_off_delta": 1.0}
+            "sleep_on_delta": 2.0, "sleep_off_delta": 1.0, "countdown_min": 30, "countdown_refresh_min": 10}
+CD_DP = 9   # Tuya countdown_1(초). 끝나면 릴레이를 뒤집음
 
 
 def load(path, default=None):
@@ -102,6 +107,19 @@ def decide(now, c, status, temps, cmd, st, cur_on, present=None):
     return on, "자동%s: 다락−1층 %.1f°C (켬≥%.1f / 끔≤%.1f)" % (tag, d, on_d, off_d), st
 
 
+def countdown_plan(actual_on, cd_now, cd_ts, now, c):
+    """(순수) 플러그 자체 꺼짐 타이머에 쓸 값(초) 또는 None(그대로).
+    켜짐: 타이머가 없거나 마지막으로 건 지 refresh분 넘었으면 다시 건다. 꺼짐: 남은 타이머는 0으로 지운다."""
+    m = c.get("countdown_min") or 0
+    if actual_on:
+        if m <= 0:
+            return None
+        if not cd_now or now - (cd_ts or 0) >= c.get("countdown_refresh_min", 10) * 60:
+            return int(m * 60)
+        return None
+    return 0 if cd_now else None
+
+
 def temps_from(latest, now, stale_min):
     out = {}
     for k, name in (("floor", "내부1층"), ("attic", "다락"), ("out", "바닥외부")):
@@ -161,6 +179,18 @@ def main(argv):
             log("선풍기 %s — %s" % ("켬" if want else "끔", why))
         except Exception as e:
             log("선풍기 %s 실패: %s" % ("켜기" if want else "끄기", e))
+    cd_now = (s.get("dps") or {}).get(str(CD_DP))
+    if actual and want != bool(cur):
+        cd_now = 0                                   # 방금 켰으면 바로 건다
+    v = countdown_plan(actual, cd_now, st2.get("cd_ts"), now, c)
+    if v is not None and hasattr(dev, "set_value"):      # Shelly(make_device)에는 없음
+        try:
+            r = dev.set_value(CD_DP, v)
+            if isinstance(r, dict) and r.get("Error"):
+                raise RuntimeError(r.get("Error"))
+            st2["cd_ts"] = now if v else None
+        except Exception as e:
+            log("선풍기 자체 꺼짐 타이머 %s 실패: %s" % ("설정" if v else "해제", e))
     if actual:
         open(P["flag"], "a").close()
     elif os.path.exists(P["flag"]):
