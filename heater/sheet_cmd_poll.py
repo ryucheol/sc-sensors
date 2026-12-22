@@ -331,6 +331,16 @@ def aux_cmd(toks):
     return "완료", msg + " — 반영 최대 1분"
 
 
+def fan_hold_s(toks):
+    """'1시간' '30분' '1.5h' 같은 유지 시간(초) 또는 None(순수). 10분~12시간으로 자름."""
+    for t in toks:
+        mm = re.fullmatch(r"(\d+(?:\.\d+)?)(시간|h|분|m)", t.lower())
+        if mm:
+            v = float(mm.group(1)) * (3600 if mm.group(2) in ("시간", "h") else 60)
+            return int(max(600, min(12 * 3600, v)))
+    return None
+
+
 def fan_cmd(toks):
     """선풍기 켜|꺼|자동 → fan_cmd.json (fan_control.py가 매분 반영). 켜/꺼는 일정 시간 뒤 자동으로 돌아감."""
     m = next((FAN_WORDS[t.lower()] for t in toks if t.lower() in FAN_WORDS), None)
@@ -338,11 +348,15 @@ def fan_cmd(toks):
         try: fs = json.load(open(os.path.join(BASE, "fan_status.json")))
         except Exception: fs = {}
         return "완료", "선풍기 %s — %s (명령: 선풍기 켜|꺼|자동)" % ("ON" if fs.get("on") else "OFF", fs.get("why", "?"))
-    json.dump({"mode": m, "ts": time.time()}, open(os.path.join(BASE, "fan_cmd.json"), "w"))
+    hold_s = fan_hold_s(toks)
+    rec = {"mode": m, "ts": time.time()}
+    if hold_s and m != "auto": rec["hold_s"] = hold_s
+    json.dump(rec, open(os.path.join(BASE, "fan_cmd.json"), "w"))
     hold = ((json.load(open(os.path.join(BASE, "heater_config.json"))).get("fan") or {}).get("manual_hold_h", 4)
             if os.path.exists(os.path.join(BASE, "heater_config.json")) else 4)
     msg = {"on": "선풍기 켜기", "off": "선풍기 끄기", "auto": "선풍기 자동"}[m]
-    if m != "auto": msg += "(%s시간 뒤 자동으로 돌아감)" % hold
+    if m != "auto":
+        msg += "(%s 뒤 자동으로 돌아감)" % (("%d분" % (hold_s // 60)) if hold_s else "%s시간" % hold)
     return "완료", msg + " — 반영 최대 1분"
 
 

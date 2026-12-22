@@ -15,7 +15,7 @@
       차가 frost_off_delta(0.5) 이하이거나 1층이 8°C 이상이면 끔. 떠난 날 밤 다락에 남은 열을 1층으로 내려 동파 히터(1.8 kW)를 늦춘다.
       12-22 새벽: 차 3.3°C, 수동으로 4시간 돌리자 1층 식는 속도 0.83→0.5°C/h. 계속 돌렸으면 07시 히터(1 kWh)를 피했을 것.
       frost_mix_floor_c를 null로 두면 끔.
-수동: 텔레그램/시트 '선풍기 켜|꺼|자동' → fan_cmd.json. 켜/꺼는 manual_hold_h 시간 유지 후 자동으로 돌아감.
+수동: 텔레그램/시트 '선풍기 켜|꺼|자동' → fan_cmd.json. 켜/꺼는 manual_hold_h 시간(또는 '선풍기 켜 1시간|30분'의 시간) 유지 후 자동으로 돌아감.
 기록: 실제로 켜져 있으면 fan_on 파일을 만든다(열모델 로그의 fan 열이 이것을 읽음), 상태는 fan_status.json.
 자체 꺼짐 타이머(사용자 12-20): 켜 둘 때 플러그의 카운트다운(DP 9)을 countdown_min(30)분으로 걸고 10분마다 다시 건다.
       Pi가 죽거나 연락이 끊기면 플러그가 스스로 꺼진다(11-29 Pi 재부팅 뒤 3주간 켜진 채 남은 사례). 0이면 안 씀.
@@ -75,8 +75,9 @@ def decide(now, c, status, temps, cmd, st, cur_on, present=None):
         st["heater_on_ts"] = now
     cmd = cmd or {}
     m, ts = cmd.get("mode"), cmd.get("ts", 0)
-    if m in ("on", "off") and now - ts < c["manual_hold_h"] * 3600:
-        left = (c["manual_hold_h"] * 3600 - (now - ts)) / 60.0
+    hold_s = cmd.get("hold_s") or c["manual_hold_h"] * 3600   # '선풍기 켜 1시간'처럼 시간을 주면 그만큼
+    if m in ("on", "off") and now - ts < hold_s:
+        left = (hold_s - (now - ts)) / 60.0
         return m == "on", "수동 %s(%.0f분 남음)" % ("켜기" if m == "on" else "끄기", left), st
     # 더위: 사람이 있고 히터가 꺼져 있을 때 1층이 hot_on_c 이상이면 켬, hot_off_c 이하면 끔(모든 모드, 취침 포함)
     f0 = temps.get("floor")

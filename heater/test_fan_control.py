@@ -72,6 +72,13 @@ class Decide(unittest.TestCase):
         self.assertFalse(fc.decide(N, C, s2, T(20, 25), {"mode": "off", "ts": N - 60}, {}, True)[0])
         self.assertTrue(fc.decide(N, C, s2, T(20, 25), {"mode": "auto", "ts": N - 60}, {}, False)[0])
 
+    def test_manual_custom_hold(self):
+        s = {"mode": "frost", "relay": False}
+        cmd = {"mode": "on", "ts": N - 50 * 60, "hold_s": 3600}
+        self.assertTrue(fc.decide(N, C, s, T(4, 4), cmd, {}, False)[0])          # 50분 지남 → 아직 켬
+        cmd["ts"] = N - 61 * 60
+        self.assertFalse(fc.decide(N, C, s, T(4, 4), cmd, {}, True)[0])          # 1시간 지남 → 자동(끔)
+
     def test_hot_with_presence_any_mode(self):
         for m in ("frost", "sleep", "comfort"):
             on, why, st = fc.decide(N, C, {"mode": m, "relay": False}, T(28.5, 29.0), {}, {}, False, present=True)
