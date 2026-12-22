@@ -1,0 +1,16 @@
+[Unit]
+Description=Sheet command tab poller, persistent HTTPS (5 min, 10 min if Google closed the idle connection)
+After=network-online.target heater-control.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ryuch
+WorkingDirectory=/home/ryuch/smart-cabin
+ExecStart=/usr/bin/python3 /home/ryuch/smart-cabin/heater/sheet_cmd_poll.py --daemon
+Restart=always
+RestartSec=20
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

@@ -161,6 +161,64 @@ def post(url, payload):
         return json.loads(r.read().decode("utf-8", "replace"))
 
 
+class Link:
+    """호스트별 HTTPS 연결을 열어 두고 재사용(12-23, 연결 지속형). Apps Script는 POST /exec → 302 → googleusercontent GET이라
+       호스트 두 개를 각각 붙잡아 둔다. 서버가 쉬는 연결을 닫았으면 한 번만 새로 맺어 다시 보낸다.
+       fresh = 이번 호출에서 새 연결을 맺었는지(연결이 끊겨 있었는지) — 데몬이 다음 간격을 정할 때 쓴다."""
+
+    def __init__(self, factory=None):
+        import http.client
+        self.http = http.client
+        self.factory = factory or (lambda h, t: http.client.HTTPSConnection(h, timeout=t))
+        self.conns, self.opened, self.reused, self.fresh = {}, 0, 0, False
+
+    def close(self):
+        for c in self.conns.values():
+            try: c.close()
+            except Exception: pass
+        self.conns = {}
+
+    def _one(self, method, url, body, headers, timeout):
+        import urllib.parse
+        u = urllib.parse.urlsplit(url); host = u.netloc
+        path = u.path + ("?" + u.query if u.query else "")
+        stale = (self.http.RemoteDisconnected, self.http.CannotSendRequest, self.http.ResponseNotReady,
+                 self.http.BadStatusLine, BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
+        for attempt in (0, 1):
+            c = self.conns.get(host); new = c is None
+            if new:
+                c = self.conns[host] = self.factory(host, timeout); self.opened += 1; self.fresh = True
+            try:
+                c.timeout = timeout
+                if getattr(c, "sock", None) is not None: c.sock.settimeout(timeout)
+                c.request(method, path, body=body, headers=dict(headers, Connection="keep-alive"))
+                r = c.getresponse(); data = r.read()
+                if not new: self.reused += 1
+                if getattr(r, "will_close", False): c.close(); self.conns.pop(host, None)
+                return r.status, r.getheader("Location"), data
+            except stale:
+                try: c.close()
+                except Exception: pass
+                self.conns.pop(host, None)
+                if new or attempt: raise
+            except Exception:
+                try: c.close()
+                except Exception: pass
+                self.conns.pop(host, None); raise
+
+    def post_json(self, url, payload, timeout=30):
+        self.fresh = False
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        st, loc, data = self._one("POST", url, body, {"Content-Type": "application/json"}, timeout)
+        for _ in range(3):                      # Apps Script: 302 → script.googleusercontent.com (GET)
+            if st in (301, 302, 303, 307, 308) and loc:
+                st, loc, data = self._one("GET", loc, None, {}, timeout)
+            else:
+                break
+        if st >= 400: raise RuntimeError("HTTP %d" % st)
+        return json.loads(data.decode("utf-8", "replace"))
+
+
 def online():
     try:
         socket.create_connection(("script.google.com", 443), timeout=4).close(); return True
@@ -609,21 +667,43 @@ def sheet_allowed(text):
     return bool(t) and ALIASES.get(t[0].lower()) in SHEET_VERBS
 
 
-def main():
-    try: _mode = json.load(open(os.path.join(BASE, "heater_state.json"))).get("mode")
-    except Exception: _mode = None
-    m = time.localtime().tm_min
-    if not (m == POLL_MINUTE or (_mode in ("comfort", "sleep") and m % FAST_EVERY == 0)): return   # ip 호출 줄이기
-    if not due_now(_mode, m, uplink_dev()): return
-    url, secret = load_env()
-    if not url: log("WEBAPP_URL 없음"); return
-    if not online(): return
-    try: res = post(url, {"secret": secret, "mode": "cmd_pull"})
-    except Exception as e: log("pull 실패: %s" % e); return
-    if not res.get("ok"): log("pull 오류: %s" % res); return
+DAEMON_HB = os.path.join(BASE, "sheet_cmd_daemon.json")
+KA_FAST_S, KA_SLOW_S, KA_PRESENT_S = 300, 600, 120   # 연결 살아 있으면 5분, 끊겨 있었으면 10분, 재실+Wi-Fi 2분
+
+
+def daemon_alive(now=None, hb=None):
+    """연결 지속형 데몬이 돌고 있으면 True(순수에 가깝게) → cron은 쉬고 데몬에 맡긴다. 데몬이 죽으면 cron 매시 7분으로 복귀."""
+    now = time.time() if now is None else now
+    if hb is None:
+        try: hb = json.load(open(DAEMON_HB))
+        except Exception: return False
+    return now - (hb.get("ts") or 0) < max(KA_SLOW_S, KA_PRESENT_S) + 300
+
+
+KA_PROBE_EVERY = 6   # 연결이 5분을 못 버티면 10분 간격으로 6번(1시간) 하고 다시 5분을 시험
+
+
+def next_wait(mode, dev, fresh, prev_wait, ks, ok=True):
+    """(순수) 다음 확인까지 초, ks(상태 dict: slow_left)를 제자리 수정.
+       재실(comfort·sleep)+Wi-Fi 경로 = 2분. 실패 = 10분.
+       5분 쉬고 확인했더니 연결이 끊겨 있었으면(fresh) 서버가 5분을 못 기다리는 것 → 10분 간격으로 1시간, 그 뒤 다시 5분 시험.
+       그 밖(연결 재사용, 또는 10분 뒤 새로 맺은 직후)은 5분."""
+    if mode in ("comfort", "sleep") and dev == "wlan0": return KA_PRESENT_S
+    if not ok: return KA_SLOW_S
+    if fresh and prev_wait == KA_FAST_S:
+        ks["slow_left"] = KA_PROBE_EVERY
+    if ks.get("slow_left", 0) > 0:
+        ks["slow_left"] -= 1; return KA_SLOW_S
+    return KA_FAST_S
+
+
+def poll_once(url, secret, postf):
+    """명령 탭 한 번 확인 → 실행 → 결과 기록. 처리한 명령 수 반환."""
+    res = postf(url, {"secret": secret, "mode": "cmd_pull"})
+    if not res.get("ok"): log("pull 오류: %s" % res); return 0
     if res.get("cal_error"): log("캘린더 오류(시트): %s" % res["cal_error"])
     cmds = res.get("commands") or []
-    if not cmds: return
+    if not cmds: return 0
     acks = []
     for c in cmds:
         row, text = c.get("row"), str(c.get("cmd", "")).strip()
@@ -641,12 +721,67 @@ def main():
         log("row %s %r → %s: %s" % (row, text, status, result.replace("\n", " | ")[:200]))
         acks.append({"row": row, "status": status, "result": result, "done_ms": int(time.time() * 1000)})
     try:
-        r2 = post(url, {"secret": secret, "mode": "cmd_ack", "acks": acks})
+        r2 = postf(url, {"secret": secret, "mode": "cmd_ack", "acks": acks})
         if not r2.get("ok"): log("ack 오류: %s" % r2)
     except Exception as e: log("ack 실패: %s" % e)
+    return len(cmds)
+
+
+def _mode():
+    try: return json.load(open(os.path.join(BASE, "heater_state.json"))).get("mode")
+    except Exception: return None
+
+
+def main():
+    if daemon_alive(): return            # 연결 지속형 데몬이 맡고 있음
+    _md = _mode()
+    m = time.localtime().tm_min
+    if not (m == POLL_MINUTE or (_md in ("comfort", "sleep") and m % FAST_EVERY == 0)): return   # ip 호출 줄이기
+    if not due_now(_md, m, uplink_dev()): return
+    url, secret = load_env()
+    if not url: log("WEBAPP_URL 없음"); return
+    if not online(): return
+    try: poll_once(url, secret, post)
+    except Exception as e: log("pull 실패: %s" % e)
+
+
+def daemon():
+    """연결 지속형(systemd sheet-cmd.service): 연결을 열어 둔 채 5분(끊겼으면 10분)마다 확인.
+       git pull로 이 파일이 바뀌면 스스로 끝내고 systemd가 새 코드로 다시 띄운다."""
+    import fcntl
+    me = os.path.realpath(__file__); mt0 = os.path.getmtime(me)
+    url, secret = load_env()
+    if not url: log("WEBAPP_URL 없음 — 데몬 종료"); return
+    link = Link(); n = 0; wait = 0; ks = {}
+    log("연결 지속형 데몬 시작")
+    while True:
+        ok = True
+        try:
+            with open(os.path.join(BASE, ".sheet_cmd.lock"), "a") as lk:
+                fcntl.flock(lk, fcntl.LOCK_EX)        # 텔레그램 봇과 같은 잠금(실행 중 겹침 방지)
+                poll_once(url, secret, link.post_json)
+        except Exception as e:
+            ok = False; link.close(); log("pull 실패(데몬): %s" % e)
+        n += 1
+        wait = next_wait(_mode(), uplink_dev(), link.fresh, wait, ks, ok)
+        hb = {"ts": time.time(), "polls": n, "opened": link.opened, "reused": link.reused,
+              "last_fresh": link.fresh, "ok": ok, "next_s": wait}
+        try:
+            with open(DAEMON_HB + ".tmp", "w") as f: json.dump(hb, f)
+            os.replace(DAEMON_HB + ".tmp", DAEMON_HB)
+        except OSError: pass
+        if n % 12 == 1: log("데몬: %d번 확인, 새 연결 %d · 재사용 %d, 다음 %d초" % (n, link.opened, link.reused, wait))
+        end = time.time() + wait
+        while time.time() < end:
+            time.sleep(min(15, max(0.0, end - time.time())))
+            try:
+                if os.path.getmtime(me) != mt0: log("코드 바뀜 → 데몬 재시작"); return
+            except OSError: pass
 
 
 if __name__ == "__main__":
+    if "--daemon" in sys.argv:
+        daemon(); sys.exit(0)
     import fcntl
     _lk = open(os.path.join(BASE, ".sheet_cmd.lock"), "w")
     try: fcntl.flock(_lk, fcntl.LOCK_EX | fcntl.LOCK_NB)   # cron 겹침·수동 실행 중복 방지

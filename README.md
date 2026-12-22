@@ -115,7 +115,7 @@ smart-cabin/
 | `heater/shelly_plug.py` | Shelly 플러그 드라이버(tinytuya 호환, 데드맨 포함) + `shelly_check.py` 점검 | `heater-control.service` |
 | `alert/alert_sound.py` | 음성 알림(문 여닫기·고장·정체·단수 조언·시보: 재실 07~22시 정각·30분). Home Mini(캐스트) 우선, 실패 시 3.5mm 잭 백업 스피커 | `alert-sound.service` |
 | `heater/heater_cmd.py` / `heater/heater_selftest.py` | 모드 명령(`난방`·`취침`·`동파`·`도착 HH:MM`) / 떠나기 전 자가점검(`히터점검`) | 별칭 `heater/heater_aliases.sh` |
-| `heater/sheet_cmd_poll.py` | 시트 `명령` 탭 폴링 → 같은 명령을 원격 실행, 결과 기록(`기상` = 기상청 → 시트 즉시 갱신) | cron 매분 |
+| `heater/sheet_cmd_poll.py` | 시트 `명령` 탭 폴링 → 같은 명령을 원격 실행, 결과 기록(`기상` = 기상청 → 시트 즉시 갱신) | `sheet-cmd` 서비스(연결 지속형, 5분·끊기면 10분), 없으면 cron 매시 7분 |
 | `weather/forecast_fetch.py` / `weather/kma_obs_fetch.py` | 기상청 단기예보(매시 10분) / ASOS 관측(매시 15분) | cron |
 | `weather/kma_sync.py` | 기상청 단기예보 81행·부여 관측 → 시트 `동지집_예보`·`부여_시간별`(1단계). 테스트 `cd weather && python3 -m unittest test_kma_sync` — [설계](docs/KMA_SHEET_PUSH.ko.md) | timer 매시 12·42분 + 연결 시 |
 | `gateway/sheet_summary.py` | Pi 1분 기록(`thermal_log.csv`)의 시간 요약(히터 kWh·가동 분·평균 온습도) → 시트 `농막_시간요약`, 끝난 날의 1분 원자료(gzip) → 드라이브 `농막_원자료`. 밀리면 이어서 보냄. 테스트 `cd gateway && python3 -m unittest test_sheet_summary` | cron 매시 5분 |
