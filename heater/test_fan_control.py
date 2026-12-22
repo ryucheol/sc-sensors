@@ -36,10 +36,22 @@ class Decide(unittest.TestCase):
 
     def test_frost_off_and_sleep_legacy_off(self):
         on, why, _ = fc.decide(N, C, {"mode": "frost", "relay": True}, T(20, 24), {}, {}, True)
-        self.assertFalse(on); self.assertIn("frost", why)
+        self.assertFalse(on); self.assertIn("동파 섞기", why)          # 1층 8°C 이상이면 동파 섞기도 끔
+        on, why, _ = fc.decide(N, dict(C, frost_mix_floor_c=None), {"mode": "frost", "relay": True}, T(5, 9), {}, {}, False)
+        self.assertFalse(on); self.assertIn("frost", why)             # 끈 설정이면 예전처럼 동파에선 끔
         c = dict(C, sleep_on_delta=None)                 # 예전 동작: 취침에선 끔
         on, why, _ = fc.decide(N, c, {"mode": "sleep", "relay": True}, T(20, 24), {}, {}, True)
         self.assertFalse(on); self.assertIn("sleep", why)
+
+    def test_frost_mix(self):
+        s = {"mode": "frost", "relay": False}
+        on, why, _ = fc.decide(N, C, s, T(7.9, 11.2), {}, {}, False)        # 12-22 00시: 1층<8, 차 3.3 → 켬
+        self.assertTrue(on); self.assertIn("동파 섞기", why)
+        self.assertFalse(fc.decide(N, C, s, T(7.0, 8.4), {}, {}, False)[0])  # 차 1.4 < 1.5 → 안 켬
+        self.assertTrue(fc.decide(N, C, s, T(5.0, 6.0), {}, {}, True)[0])    # 켜져 있으면 차 0.5 초과 유지
+        self.assertFalse(fc.decide(N, C, s, T(5.0, 5.5), {}, {}, True)[0])   # 0.5 이하 → 끔
+        self.assertFalse(fc.decide(N, C, s, T(8.0, 12.0), {}, {}, True)[0])  # 1층 8°C 이상 → 끔
+        self.assertFalse(fc.decide(N, C, s, T(None, 12.0), {}, {}, True)[0]) # 센서 없음 → 끔
 
     def test_sleep_only_large_delta(self):
         s = {"mode": "sleep", "relay": False}

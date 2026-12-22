@@ -11,6 +11,10 @@
       hot_off_c(27) 이하면 끔. 모든 모드(취침 포함) — 여름 밤 더위용. 무인일 땐 안 돎(선풍기는 공기를 식히지 않음).
 여름·냉방 혼합: 재실이고 바깥(바닥외부)이 summer_out_c(22) 이상이면 모드와 무관하게(취침 포함) 성층 해소 규칙을 적용
       — 에어컨 냉기는 1층에 고이고 다락은 더우니 섞어 준다(에어컨 상태는 아직 모름 → 온도차로 판단).
+동파 섞기(사용자 12-22): 동파 모드(무인)에서 1층이 frost_mix_floor_c(8) 아래이고 다락−1층이 frost_on_delta(1.5) 이상이면 켬,
+      차가 frost_off_delta(0.5) 이하이거나 1층이 8°C 이상이면 끔. 떠난 날 밤 다락에 남은 열을 1층으로 내려 동파 히터(1.8 kW)를 늦춘다.
+      12-22 새벽: 차 3.3°C, 수동으로 4시간 돌리자 1층 식는 속도 0.83→0.5°C/h. 계속 돌렸으면 07시 히터(1 kWh)를 피했을 것.
+      frost_mix_floor_c를 null로 두면 끔.
 수동: 텔레그램/시트 '선풍기 켜|꺼|자동' → fan_cmd.json. 켜/꺼는 manual_hold_h 시간 유지 후 자동으로 돌아감.
 기록: 실제로 켜져 있으면 fan_on 파일을 만든다(열모델 로그의 fan 열이 이것을 읽음), 상태는 fan_status.json.
 자체 꺼짐 타이머(사용자 12-20): 켜 둘 때 플러그의 카운트다운(DP 9)을 countdown_min(30)분으로 걸고 10분마다 다시 건다.
@@ -34,7 +38,8 @@ P = {k: os.path.join(BASE, v) for k, v in {
 DEFAULTS = {"enabled": True, "on_delta": 1.0, "off_delta": 0.3, "require_heater": False, "run_after_min": 5,
             "modes": ["comfort"], "manual_hold_h": 4, "sensor_stale_min": 10,
             "hot_on_c": 28.0, "hot_off_c": 27.0, "hot_need_presence": True, "summer_out_c": 22.0,
-            "sleep_on_delta": 2.0, "sleep_off_delta": 1.0, "countdown_min": 30, "countdown_refresh_min": 10}
+            "sleep_on_delta": 2.0, "sleep_off_delta": 1.0, "countdown_min": 30, "countdown_refresh_min": 10,
+            "frost_mix_floor_c": 8.0, "frost_on_delta": 1.5, "frost_off_delta": 0.5}
 CD_DP = 9   # Tuya countdown_1(초). 끝나면 릴레이를 뒤집음
 
 
@@ -85,7 +90,8 @@ def decide(now, c, status, temps, cmd, st, cur_on, present=None):
     o = temps.get("out")
     summer = bool(present) and o is not None and o >= c["summer_out_c"]   # 여름 재실(에어컨 냉기가 1층에 고임)
     sleep_mix = mode == "sleep" and c.get("sleep_on_delta") is not None and mode not in c["modes"]
-    if mode not in c["modes"] and not summer and not sleep_mix:
+    frost_mix = mode == "frost" and c.get("frost_mix_floor_c") is not None and mode not in c["modes"] and not summer
+    if mode not in c["modes"] and not summer and not sleep_mix and not frost_mix:
         return False, "자동: %s 모드라 끔" % (mode or "?"), st
     f, a = temps.get("floor"), temps.get("attic")
     if f is None or a is None:
@@ -96,6 +102,12 @@ def decide(now, c, status, temps, cmd, st, cur_on, present=None):
         if not heat:
             return False, "자동: 히터 꺼짐(%d분 넘음), 차 %.1f" % (c["run_after_min"], d), st
     on_d, off_d, tag = c["on_delta"], c["off_delta"], ""
+    if frost_mix:
+        lim = c["frost_mix_floor_c"]
+        on_d, off_d = c.get("frost_on_delta", 1.5), c.get("frost_off_delta", 0.5)
+        on = (d > off_d if cur_on else d >= on_d) and f < lim
+        return on, "자동(동파 섞기): 다락−1층 %.1f°C, 1층 %.1f°C (켬: 1층<%.0f°C·차≥%.1f / 끔: 차≤%.1f·1층≥%.0f°C)" % (
+            d, f, lim, on_d, off_d, lim), st
     if summer and mode not in c["modes"]:
         tag = "(여름·냉방 혼합)"
     elif sleep_mix:
