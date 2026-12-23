@@ -1,7 +1,7 @@
 /*
  * Code.gs — 농막/선반 센서 데이터 수집 Apps Script 웹앱 (SITE 접두사로 여러 시트 공용).
  *
- * ★★ 버전: 2026-11-29 v18  ← 붙여넣기 전에 이 줄 확인! (아래 CODE_VERSION 과 같아야 함) ★★
+ * ★★ 버전: 2026-12-23 v19  ← 붙여넣기 전에 이 줄 확인! (아래 CODE_VERSION 과 같아야 함) ★★
  *   이 버전 요약: SITE 접두사 · mode current(+SSID/IP+배터리 예상일) · avg · hist(upsert) ·
  *                 batt · presence · cmd_pull/ack(+캘린더) · weather(기상청 → 예보·관측·중기·일자료·예보검증 탭) · 멱등 업로드.
  *   배포된 버전 확인법: 브라우저로 /exec?q=weather 를 열면 {"version":"2026-11-11 v12", ...} 가 보임.
@@ -9,6 +9,8 @@
  *   ⚠ 붙여넣은 뒤 SECRET 을 실제 값으로 다시 넣을 것. '새 배포'를 만들면 URL이 바뀌어 Pi 업로드가 모두 끊긴다.
  *
  * 변경 이력:
+ *   v19 (2026-12-23) mode:pred 확장 — 원자료 탭 끝에 '실제 바깥으로 다시 계산' 4열 추가(머리줄도 갱신),
+ *                    body.view 가 있으면 사람이 읽는 '<SITE>_예측성적표' 탭(설명·요약·판정, 최근 날짜 위)을 통째로 다시 씀.
  *   v18 (2026-11-29) mode:events — Pi(notify/calendar_sync.py)에 기본 캘린더의 일정(지금-1시간 ~ +hours, 기본 24시간)을
  *                    [{title, start, end, allDay}] 로 돌려줌(TV 대시보드 '일정' 칸 + 시작 시각 음성 안내). 시트는 안 씀.
  *   v17 (2026-11-25) mode:pred — Pi heater/predict_log.py 의 '밤사이 실내 예측 ↔ 다음 날 실측'을 '<SITE>_실내예측검증' 탭에 대상 시각 키로 저장(덮어쓰기/추가).
@@ -46,7 +48,7 @@
  * 특징: 중복 제거를 서버에서 처리(멱등). 중복 기준 (센서, 정시 버킷). 시각은 실제 날짜값으로 저장.
  */
 
-var CODE_VERSION = '2026-11-29 v18';   // ← /exec(doGet) 응답·붙여넣기 확인용. 고칠 때마다 갱신.
+var CODE_VERSION = '2026-12-23 v19';   // ← /exec(doGet) 응답·붙여넣기 확인용. 고칠 때마다 갱신.
 var SITE = '농막';                 // ← 장소 접두사. 두 번째 시트(예: 선반)는 '선반' 으로만 바꾸면 됨
 var SECRET = 'CHANGE-ME';          // ← 게이트웨이의 FARMHUT_SECRET 과 동일하게
 var SHEET_NAME = SITE + '_시간별';
@@ -551,7 +553,8 @@ function calTest() { Logger.log(JSON.stringify(_calDesired())); }
 var PRED_SHEET = SITE + '_실내예측검증';
 var PRED_HEADER = ['대상 시각', '예측한 때', '그때 1층 °C', '가구 추정 °C', '그때 바깥 °C', '예보 최저 °C',
   '예측 07시 1층', '실측 07시 1층', '오차(예측−실측)', '예측 최저(히터 없이)', '예측 최저 시각', '실측 최저', '실측 최저 시각', '최저 오차',
-  '예측 히터', '실제 히터', '예측 히터 kWh', '실제 히터 kWh', '도착 예약', '예열 예고(2노드)', '예열 예고(햇빛)'];
+  '예측 히터', '실제 히터', '예측 히터 kWh', '실제 히터 kWh', '도착 예약', '예열 예고(2노드)', '예열 예고(햇빛)',
+  '실측 바깥 최저 °C', '실측 바깥으로 다시 계산 07시', '다시 계산 오차', '다시 계산 히터'];   // v19: 끝에 4열
 function _predSheet() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sh = ss.getSheetByName(PRED_SHEET);
@@ -561,7 +564,44 @@ function _predSheet() {
     sh.setFrozenRows(1);
     sh.getRange('A:B').setNumberFormat('yyyy-MM-dd HH:mm');
   }
+  if (sh.getLastColumn() < PRED_HEADER.length)   // v19: 예전 탭에 새 열 머리 붙이기
+    sh.getRange(1, 1, 1, PRED_HEADER.length).setValues([PRED_HEADER]).setFontWeight('bold');
   return sh;
+}
+
+// v19: 사람이 읽는 성적표 — view = {intro, summary:[..], header:[..], rows:[[..]]} (Pi predict_log.view_payload)
+var PRED_VIEW_SHEET = SITE + '_예측성적표';
+function _writePredView(v) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(PRED_VIEW_SHEET) || ss.insertSheet(PRED_VIEW_SHEET);
+  var hdr = v.header || [], rows = v.rows || [], w = hdr.length;
+  if (!w) return;
+  sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).breakApart();
+  sh.clear();
+  sh.getRange(1, 1).setValue(v.intro || '').setWrap(true);
+  sh.getRange(1, 1, 1, w).merge().setVerticalAlignment('top');
+  sh.setRowHeight(1, 60);
+  var sm = (v.summary || []).filter(function (x) { return x; });
+  for (var i = 0; i < sm.length; i++) {
+    sh.getRange(2 + i, 1).setValue(sm[i]).setFontWeight('bold');
+    sh.getRange(2 + i, 1, 1, w).merge();
+  }
+  var h0 = 2 + Math.max(sm.length, 1) + 1;
+  sh.getRange(h0, 1, 1, w).setValues([hdr]).setFontWeight('bold').setBackground('#eeeeee').setWrap(true);
+  sh.setFrozenRows(h0);
+  if (rows.length) {
+    var data = rows.map(function (r) { r = r.slice(0, w); while (r.length < w) r.push(''); return r; });
+    sh.getRange(h0 + 1, 1, data.length, w).setValues(data);
+    var colors = data.map(function (r) {
+      var g = String(r[1]), c = g.indexOf('✅') === 0 ? '#d9ead3' : g.indexOf('🟡') === 0 ? '#fff2cc'
+            : g.indexOf('❌') === 0 ? '#f4cccc' : '#f3f3f3';
+      var hc = String(r[7]), c2 = hc === '맞음' ? '#d9ead3' : hc ? '#f4cccc' : '#ffffff';
+      return [c, c2];
+    });
+    sh.getRange(h0 + 1, 2, data.length, 1).setBackgrounds(colors.map(function (x) { return [x[0]]; }));
+    sh.getRange(h0 + 1, 8, data.length, 1).setBackgrounds(colors.map(function (x) { return [x[1]]; }));
+  }
+  sh.setColumnWidth(1, 100); sh.setColumnWidth(2, 110); sh.setColumnWidth(8, 200); sh.setColumnWidth(13, 110); sh.setColumnWidth(w, 520);
 }
 // rows=[[ 'YYYY-MM-DD 07:00', 'YYYY-MM-DD HH:MM', t1, tmass, to, fcmin, pred07, act07, err07, predFree, predFreeAt, actMin, actMinAt, errMin, predHeat, actHeat, predKwh, actKwh, arrival, arrPred, arrSolar ], ...]
 function _postPred(body) {
@@ -583,7 +623,9 @@ function _postPred(body) {
     else { sh.appendRow(line); idx[_fmt(d)] = sh.getLastRow(); added++; }
   }
   if (added) sh.getRange(2, 1, sh.getLastRow() - 1, 2).setNumberFormat('yyyy-MM-dd HH:mm');   // appendRow는 열 서식을 안 따름
-  return _json({ ok: true, mode: 'pred', added: added, updated: updated });
+  var viewOk = false;
+  if (body.view) { try { _writePredView(body.view); viewOk = true; } catch (e) { viewOk = String(e); } }
+  return _json({ ok: true, mode: 'pred', added: added, updated: updated, view: viewOk });
 }
 
 // ── v13: 시간 요약 · 원자료 파일 ─────────────────────────────

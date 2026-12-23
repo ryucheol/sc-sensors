@@ -91,5 +91,66 @@ class SheetRows(unittest.TestCase):
         self.assertEqual(r[pl.SHEET_COLS.index("arrival")], "")
 
 
+class Hindcast(unittest.TestCase):
+    def test_verify_fills_hindcast_from_measured_outdoor(self):
+        d = tempfile.mkdtemp()
+        log = os.path.join(d, "p.jsonl"); th = os.path.join(d, "t.csv")
+        e = {"target": "2026-11-25 07:00", "made": "2026-11-24 18:05", "pred_t1_target": 6.0, "pred_min_t1": 6.0,
+             "t1_now": 9.6, "tmass_now": 11.0}
+        pl.write_log([e], log)
+        with open(th, "w") as f:
+            f.write("ts,mode,relay,watt,volt,t1,h1,t2,h2,to,ho,t_ctl,delta,fan\n")
+            t = dt.datetime(2026, 11, 24, 18, 5)
+            while t <= dt.datetime(2026, 11, 25, 8, 30):
+                f.write("%s,frost,0,0,220,3.5,50,4,50,-0.8,80,3.5,0.1,0\n" % t.strftime("%Y-%m-%d %H:%M:%S"))
+                t += dt.timedelta(minutes=1)
+        self.assertEqual(pl.verify(dt.datetime(2026, 11, 25, 9, 10), log, th), 1)
+        got = pl.read_log(log)[0]
+        self.assertEqual(got["act_out_min"], -0.8)
+        self.assertTrue(got["hind_heater_on"])                              # 동파 모드 포함: 3.0에 닿아 히터가 켜짐
+        self.assertGreaterEqual(got["hind_t1_target"], 2.9)
+        self.assertAlmostEqual(got["err_hind"], got["hind_t1_target"] - 3.5, places=2)
+        self.assertEqual(pl.verify(dt.datetime(2026, 11, 25, 9, 20), log, th), 0)
+
+    def test_old_row_gets_backfilled_once(self):
+        d = tempfile.mkdtemp(); log = os.path.join(d, "p.jsonl"); th = os.path.join(d, "none.csv")
+        pl.write_log([{"target": "2026-11-25 07:00", "made": "2026-11-24 18:05", "t1_now": 9.6,
+                       "act_t1_target": 3.2, "err_t1_target": 0.3}], log)
+        self.assertEqual(pl.verify(dt.datetime(2026, 11, 26, 9, 10), log, th), 1)   # 바깥 기록 없음 → 한 번만 시도
+        self.assertTrue(pl.read_log(log)[0]["hind_tried"])
+        self.assertEqual(pl.verify(dt.datetime(2026, 11, 26, 9, 20), log, th), 0)
+
+
+class Judge(unittest.TestCase):
+    def base(self, **kw):
+        e = {"target": "2026-12-15 07:00", "pred_t1_target": 8.4, "act_t1_target": 10.9, "err_t1_target": -2.5,
+             "pred_heater_on": False, "act_heater_on": False, "act_heater_kwh": 0.0, "fc_min": 3.8}
+        e.update(kw); return e
+
+    def test_forecast_blame(self):
+        j = pl.judge(self.base(act_out_min=6.3, hind_t1_target=10.5, err_hind=-0.4))
+        self.assertEqual(j["grade"], "❌ 많이 틀림"); self.assertEqual(j["why"], "바깥 예보")
+        self.assertIn("춥게", j["note"]); self.assertIn("따뜻했음", j["note"]); self.assertEqual(j["heat"], "맞음")
+
+    def test_model_blame_and_missed_heater(self):
+        j = pl.judge(self.base(err_t1_target=1.3, act_heater_on=True, act_heater_kwh=1.0, err_hind=1.4))
+        self.assertEqual(j["grade"], "🟡 조금 틀림"); self.assertEqual(j["why"], "모델(집 특성)")
+        self.assertTrue(j["heat"].startswith("놓침")); self.assertIn("놓침", j["note"])
+
+    def test_good_and_occupied(self):
+        self.assertEqual(pl.judge(self.base(err_t1_target=0.3))["grade"], "✅ 잘 맞음")
+        self.assertTrue(pl.judge(self.base(err_t1_target=-12, act_heater_kwh=20))["skip"])
+        self.assertIsNone(pl.judge({"target": "2026-12-24 07:00"}))
+
+    def test_view_payload(self):
+        es = [self.base(), self.base(target="2026-12-16 07:00", err_t1_target=0.2),
+              self.base(target="2026-12-20 07:00", err_t1_target=-12, act_heater_kwh=20),
+              {"target": "2026-12-24 07:00", "pred_t1_target": 3.9, "pred_heater_on": True, "fc_min": -2}]
+        v = pl.view_payload(es)
+        self.assertEqual(len(v["header"]), len(v["rows"][0]))
+        self.assertEqual(v["rows"][0][0], "2026-12-24"); self.assertTrue(v["rows"][0][1].startswith("⏳"))
+        self.assertIn("최근 2밤", v["summary"][0]); self.assertIn("1/2", v["summary"][0])
+
+
 if __name__ == "__main__":
     unittest.main()
