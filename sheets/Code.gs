@@ -10,7 +10,7 @@
  *
  * 변경 이력:
  *   v19 (2026-12-23) mode:pred 확장 — 원자료 탭 끝에 '실제 바깥으로 다시 계산' 4열 추가(머리줄도 갱신),
- *                    body.view 가 있으면 사람이 읽는 '<SITE>_예측성적표' 탭(설명·요약·판정, 최근 날짜 위)을 통째로 다시 씀.
+ *                    body.view 가 있으면 사람이 읽는 '🎯 예측성적' 탭(설명·요약·판정, 최근 날짜 위)을 통째로 다시 씀.
  *   v18 (2026-11-29) mode:events — Pi(notify/calendar_sync.py)에 기본 캘린더의 일정(지금-1시간 ~ +hours, 기본 24시간)을
  *                    [{title, start, end, allDay}] 로 돌려줌(TV 대시보드 '일정' 칸 + 시작 시각 음성 안내). 시트는 안 씀.
  *   v17 (2026-11-25) mode:pred — Pi heater/predict_log.py 의 '밤사이 실내 예측 ↔ 다음 날 실측'을 '<SITE>_실내예측검증' 탭에 대상 시각 키로 저장(덮어쓰기/추가).
@@ -570,7 +570,7 @@ function _predSheet() {
 }
 
 // v19: 사람이 읽는 성적표 — view = {intro, summary:[..], header:[..], rows:[[..]]} (Pi predict_log.view_payload)
-var PRED_VIEW_SHEET = SITE + '_예측성적표';
+var PRED_VIEW_SHEET = '🎯 예측성적';   // 다른 '보는 탭'(🏠 지금 등)과 같은 이름 규칙
 function _writePredView(v) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sh = ss.getSheetByName(PRED_VIEW_SHEET) || ss.insertSheet(PRED_VIEW_SHEET);
