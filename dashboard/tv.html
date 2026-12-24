@@ -556,7 +556,10 @@ setInterval(function () {
 }, 2000);
 // 화면보호기 막기: 보이는 영상이 재생되는 동안 브라우저가 화면을 켜 둠 → 구석에서 16x16 무음 검은 영상 반복(12-03, 시계와 같음).
 // 라디오를 안 틀 때도 대시보드가 화면보호기로 넘어가지 않게.
+// 농막 TV(tv_dash.py)는 NO_KEEPAWAKE를 넣어 끈다: Chrome 140 캐스트에서 이 영상 층 때문에 처음 화면('불러오는 중…')과
+// 지금 화면이 1초마다 번갈아 보임(12-24~25). 농막은 tv_keep(ADB)·TV 화면보호기 끔으로 대신. 집(home_dash)은 그대로.
 (function keepAwake() {
+  if (window.NO_KEEPAWAKE) return;
   if (!document.body) return setTimeout(keepAwake, 500);
   var v = document.createElement("video");
   v.id = "keepawake"; v.src = "/keepawake.mp4"; v.muted = true; v.loop = true; v.autoplay = true; v.setAttribute("playsinline", "");

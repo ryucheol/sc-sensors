@@ -424,7 +424,10 @@ class H(BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             try:
                 with open(os.path.join(HERE, "tv.html"), encoding="utf-8") as f:
-                    return self._send(200, f.read(), "text/html; charset=utf-8")
+                    html = f.read()
+                if os.environ.get("TV_KEEPAWAKE") != "1":   # 구석 영상 끔(12-25: 캐스트 화면 깜박임) — 켜려면 TV_KEEPAWAKE=1
+                    html = html.replace("<head>", "<head><script>window.NO_KEEPAWAKE=1</script>", 1)
+                return self._send(200, html, "text/html; charset=utf-8")
             except Exception as e:
                 return self._send(500, "tv.html: %s" % e, "text/plain; charset=utf-8")
         if path == "/keepawake.mp4":   # 화면보호기 막는 16x16 무음 영상(tv.html 구석에서 반복, 12-03)
