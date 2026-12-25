@@ -351,7 +351,12 @@ function render(d) {
     air.push('테이블 <b>' + f1(q.temp) + '</b>°C · ' + Math.round(q.hum) + '%');
     if (qa > 1800) air.push('(칭핑 ' + ago(qa) + ')');
   }
-  if (h.delta_attic_floor !== null && h.delta_attic_floor !== undefined) air.push('다락−1층 <b>' + f1(h.delta_attic_floor) + '</b>°C');
+  // 다락−1층: 지금 두 센서 값의 차(12-26 수정). h.delta_attic_floor는 센서 이중화용 학습값(60분 평활)이라
+  // 성층이 빨리 풀릴 때 한참 뒤처짐(12-26 07:56 실제 0.8인데 2.2로 표시).
+  var sf = s["내부1층"], sa = s["다락"];
+  if (sf && sa && sf.temp !== undefined && sa.temp !== undefined
+      && now - (sf.time_ms || 0) / 1000 <= 600 && now - (sa.time_ms || 0) / 1000 <= 600)
+    air.push('다락−1층 <b>' + f1(sa.temp - sf.temp) + '</b>°C');
   $("air").innerHTML = air.map(function (a) { return '<span class="ai">' + a + '</span>'; }).join("");
 
   var mode = st.mode || h.mode;
