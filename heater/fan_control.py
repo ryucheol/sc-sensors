@@ -21,6 +21,10 @@
       Pi가 죽거나 연락이 끊기면 플러그가 스스로 꺼진다(11-29 Pi 재부팅 뒤 3주간 켜진 채 남은 사례). 0이면 안 씀.
       DP 9의 남은 시간은 늦게 반영될 때가 있어(건 직후엔 건 값 그대로) 마지막으로 건 시각(fan_state.json cd_ts)으로 판단. 꺼져 있을 때 타이머가
       남아 있으면 0으로 지운다(꺼진 상태에서 끝나면 오히려 켜지므로).
+취침 1층 하한(사용자 12-26): 취침 모드에서 1층이 sleep_floor_on_c(18) 아래이고 다락이 1층보다 sleep_floor_delta(1.0) 이상
+      따뜻하면 켬(수동 '끄기'보다 우선), 1층이 sleep_floor_off_c(19) 이상이면 이 규칙은 풀림. 히터는 그대로 다락 기준.
+      12-26 새벽: 다락 기준 취침(22/23)에서 히터가 2시간 꺼진 사이 선풍기도 수동 끔 → 1층 23.7→15.3°C(다락과 6.5°C 차),
+      06시 난방 전환 뒤 1층 회복이 매우 느렸음. null이면 끔.
 버튼 꺼짐 감지(사용자 12-25): 플러그는 켰는데 idle_min(3)분 넘게 idle_w(5) W 미만이면 선풍기 본체 버튼이 꺼진 것으로 본다
       (한파 밤에 다락 열을 지키려고 본체 버튼을 끈 사례 — 로그는 '켬'인데 실제로는 안 돎). 텔레그램 한 번, 다시 돌면 '복구' 한 번.
       그동안 fan_on 표시는 만들지 않고(열모델 로그가 속지 않게) fan_status.json에 "idle": true.
@@ -43,7 +47,8 @@ DEFAULTS = {"enabled": True, "on_delta": 1.0, "off_delta": 0.3, "require_heater"
             "hot_on_c": 28.0, "hot_off_c": 27.0, "hot_need_presence": True, "summer_out_c": 22.0,
             "sleep_on_delta": 2.0, "sleep_off_delta": 1.0, "countdown_min": 30, "countdown_refresh_min": 10,
             "frost_mix_floor_c": 8.0, "frost_on_delta": 1.5, "frost_off_delta": 0.5,
-            "idle_w": 5.0, "idle_min": 3}
+            "idle_w": 5.0, "idle_min": 3,
+            "sleep_floor_on_c": 18.0, "sleep_floor_off_c": 19.0, "sleep_floor_delta": 1.0}
 CD_DP = 9   # Tuya countdown_1(초). 끝나면 릴레이를 뒤집음
 
 
@@ -78,6 +83,17 @@ def decide(now, c, status, temps, cmd, st, cur_on, present=None):
     if status.get("relay"):
         st["heater_on_ts"] = now
     cmd = cmd or {}
+    # 취침 1층 하한: 수동 '끄기'보다 우선(1층이 너무 식으면 다락 열을 내린다)
+    lo = c.get("sleep_floor_on_c")
+    f1, a1 = temps.get("floor"), temps.get("attic")
+    lift = False
+    if lo is not None and (status.get("mode") == "sleep") and f1 is not None and a1 is not None:
+        warm = round(a1 - f1, 1) >= c.get("sleep_floor_delta", 1.0)
+        lift = warm and (f1 < c.get("sleep_floor_off_c", lo + 1.0) if st.get("floor_lift") else f1 < lo)
+    st["floor_lift"] = lift
+    if lift:
+        return True, "자동(취침 1층 하한): 1층 %.1f°C, 다락 %.1f°C (켬<%.0f / 끔≥%.0f)" % (
+            f1, a1, lo, c.get("sleep_floor_off_c", lo + 1.0)), st
     m, ts = cmd.get("mode"), cmd.get("ts", 0)
     hold_s = cmd.get("hold_s") or c["manual_hold_h"] * 3600   # '선풍기 켜 1시간'처럼 시간을 주면 그만큼
     if m in ("on", "off") and now - ts < hold_s:

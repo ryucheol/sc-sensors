@@ -202,6 +202,22 @@ def temp(d, key):
         return None
 
 
+def stall_ref(d, fan_on):
+    """(순수) 정체 판정에 쓸 센서(사용자 12-26): 선풍기가 돌면 공기가 섞이니 1층, 꺼져 있으면 열이 먼저 닿는 다락.
+    → (이름, 온도|None). 12-26 06시: 취침→난방 전환 직후 status.t_ctl이 아직 다락(21.9)이라 기준점이 다락으로 잡혀
+    '상승 −2.5'로 잘못 경고 — 기준점을 latest.json의 같은 센서에서 직접 읽어 막는다."""
+    name = "내부1층" if fan_on else "다락"
+    return name, tempf(d, name)
+
+
+def stall_text(status):
+    """(순수) 정체 경고 문구 — 메인이 최대 단계로 실제 가열 중이면 다이얼 탓이 아니므로 다른 말."""
+    st = status or {}
+    if (st.get("stage") or 0) >= 3 and (st.get("watt") or 0) >= 1500:
+        return "히터는 최대로 돌고 있지만 추워서 천천히 오릅니다. 빨리 데우려면 보조 히터를 켜세요.", True
+    return "난방 중인데 온도가 오르지 않습니다. 히터 다이얼을 확인하세요.", False
+
+
 def tempf(d, key):
     try:
         return float(d[key]["temp"])
@@ -430,6 +446,7 @@ def loop():
     stall_last = 0.0; fault_last = 0.0; hb_last = 0.0; gate_warned = False; prev_comfort = False
     adv_last = None; adv_t = 0.0   # 단수 조언(heater_status.advice) 발화 추적
     heat_since = None; heat_tctl0 = None   # 난방 '시작' 시점·그때 온도(정체 판정 기준점)
+    heat_ref = None; stall_max_said = False  # 기준 센서 이름(바뀌면 기준점 다시), 최대 단계 문구는 난방 한 번에 1회
     # 시보: 시작 직후의 현재 슬롯은 건너뜀(재시작마다 말하지 않도록) — 모드와 무관하게 슬롯 키만 기억
     chime_last = chime_slot(datetime.datetime.now(), "comfort")
     logline("서비스 시작")
@@ -539,11 +556,13 @@ def loop():
                     relay_on = bool(status.get("relay"))
                     # 난방 '시작' 시점 추적: 플러그 ON + 설정보다 추운(=가열 수요) 동안만 시계가 간다.
                     # 수요 없음/꺼짐/설정 도달 시 리셋 → STALL_WIN은 '난방 켠 뒤 경과'로만 쌓임.
-                    if relay_on and on_sp is not None and tctl is not None and tctl < on_sp - STALL_MARGIN:
-                        if heat_since is None:
-                            heat_since = now; heat_tctl0 = tctl
+                    ref_name, ref_t = stall_ref(d, os.path.exists(os.path.join(BASE, "fan_on")))
+                    if (relay_on and on_sp is not None and tctl is not None and tctl < on_sp - STALL_MARGIN
+                            and ref_t is not None):
+                        if heat_since is None or ref_name != heat_ref:
+                            heat_since = now; heat_tctl0 = ref_t; heat_ref = ref_name
                     else:
-                        heat_since = None; heat_tctl0 = None
+                        heat_since = None; heat_tctl0 = None; heat_ref = None; stall_max_said = False
                     # (A) 플러그 통신 끊김
                     if (status.get("heater_ok") is False) or (status.get("status_fail_streak", 0) >= 3):
                         if now - fault_last >= FAULT_REPEAT:
@@ -551,10 +570,13 @@ def loop():
                             logline("플러그 통신끊김 발화 heater_ok=%s streak=%s" % (status.get("heater_ok"), status.get("status_fail_streak")))
                     # (B) 난방 정체(다이얼 과소): 난방 켠 지 STALL_WIN(워밍업 지연 감안) 지나도 거의 안 오름
                     elif (heat_since is not None and now - heat_since >= STALL_WIN
-                          and (tctl - heat_tctl0) <= STALL_RISE and now - stall_last >= STALL_REPEAT):
-                        say("난방 중인데 온도가 오르지 않습니다. 히터 다이얼을 확인하세요."); stall_last = now
-                        logline("난방정체 발화 t_ctl=%.1f on=%s 경과%.0f분 상승%.1f"
-                                % (tctl, on_sp, (now - heat_since) / 60, tctl - heat_tctl0))
+                          and (ref_t - heat_tctl0) <= STALL_RISE and now - stall_last >= STALL_REPEAT):
+                        msg, at_max = stall_text(status)
+                        if not (at_max and stall_max_said):
+                            say(msg)
+                            logline("난방정체 발화 %s=%.1f on=%s 경과%.0f분 상승%.1f 최대단계=%s"
+                                    % (ref_name, ref_t, on_sp, (now - heat_since) / 60, ref_t - heat_tctl0, at_max))
+                        stall_last = now; stall_max_said = stall_max_said or at_max
             elif not comfort:
                 # comfort 모드를 벗어날 때만(취침/동파 등) 전체 초기화.
                 # comfort인데 센서만 '일시 stale'이면 상태를 보존한다 — 특히 close_armed·peak.

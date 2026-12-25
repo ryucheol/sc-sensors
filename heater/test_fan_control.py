@@ -154,5 +154,35 @@ class Idle(unittest.TestCase):
         self.assertFalse(idle)
 
 
+class SleepFloor(unittest.TestCase):
+    S = {"mode": "sleep", "relay": False}
+
+    def test_on_below_18_even_if_manual_off(self):
+        cmd = {"mode": "off", "ts": N - 60}
+        on, why, st = fc.decide(N, C, self.S, T(17.9, 22.5), cmd, {}, False)
+        self.assertTrue(on); self.assertIn("1층 하한", why)
+
+    def test_hysteresis_until_19(self):
+        cmd = {"mode": "off", "ts": N - 60}
+        on, _, st = fc.decide(N, C, self.S, T(17.5, 22.0), cmd, {}, False)
+        on, _, st = fc.decide(N + 60, C, self.S, T(18.5, 21.0), cmd, st, True)
+        self.assertTrue(on)                                   # 18~19 사이는 유지
+        on, why, st = fc.decide(N + 120, C, self.S, T(19.0, 20.5), cmd, st, True)
+        self.assertFalse(on); self.assertIn("수동", why)       # 풀리면 수동 끄기로 돌아감
+
+    def test_not_when_attic_not_warmer(self):
+        on, _, _ = fc.decide(N, C, self.S, T(17.0, 17.5), {"mode": "off", "ts": N - 60}, {}, False)
+        self.assertFalse(on)
+
+    def test_only_sleep_mode(self):
+        on, _, _ = fc.decide(N, C, {"mode": "frost", "relay": False}, T(17.0, 22.0), {"mode": "off", "ts": N - 60}, {}, False)
+        self.assertFalse(on)
+
+    def test_disabled_with_null(self):
+        c = dict(C, sleep_floor_on_c=None)
+        on, _, _ = fc.decide(N, c, self.S, T(15.0, 22.0), {"mode": "off", "ts": N - 60}, {}, False)
+        self.assertFalse(on)
+
+
 if __name__ == "__main__":
     unittest.main()
