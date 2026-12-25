@@ -122,5 +122,37 @@ class Decide(unittest.TestCase):
         self.assertEqual(fc.temps_from(lat, N, 10), {"floor": 24.0, "attic": None, "out": None})
 
 
+class Idle(unittest.TestCase):
+    def test_alert_once_after_idle_min_then_recover(self):
+        st, m, idle = fc.idle_check({}, True, 0.0, N, C)
+        self.assertIsNone(m); self.assertFalse(idle)
+        st, m, idle = fc.idle_check(st, True, 0.0, N + 179, C)
+        self.assertIsNone(m); self.assertFalse(idle)
+        st, m, idle = fc.idle_check(st, True, 0.0, N + 180, C)
+        self.assertIn("버튼", m); self.assertTrue(idle)
+        st, m, idle = fc.idle_check(st, True, 0.0, N + 240, C)
+        self.assertIsNone(m); self.assertTrue(idle)               # 한 번만
+        st, m, idle = fc.idle_check(st, False, 0.0, N + 300, C)  # 자동으로 꺼져도 알림 표시는 유지
+        st, m, idle = fc.idle_check(st, True, 0.0, N + 600, C)
+        st, m, idle = fc.idle_check(st, True, 0.0, N + 800, C)
+        self.assertIsNone(m); self.assertTrue(idle)               # 다시 켜도 또 알리지 않음
+        st, m, idle = fc.idle_check(st, True, 48.2, N + 900, C)
+        self.assertIn("다시", m); self.assertFalse(idle)
+
+    def test_running_fan_never_idle(self):
+        st = {}
+        for i in range(10):
+            st, m, idle = fc.idle_check(st, True, 41.0, N + 60 * i, C)
+            self.assertIsNone(m); self.assertFalse(idle)
+
+    def test_just_turned_on_or_unknown_resets(self):
+        st, _, _ = fc.idle_check({}, True, 0.0, N, C)
+        st, _, _ = fc.idle_check(st, False, 0.0, N + 60, C)   # 방금 켠 분
+        st, m, idle = fc.idle_check(st, True, 0.0, N + 200, C)
+        self.assertFalse(idle)                                  # 저전력 시작 시각이 다시 잡힘
+        st, m, idle = fc.idle_check(st, True, None, N + 500, C)
+        self.assertFalse(idle)
+
+
 if __name__ == "__main__":
     unittest.main()

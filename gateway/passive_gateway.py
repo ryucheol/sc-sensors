@@ -500,6 +500,8 @@ def fan_text(fs, now, stale_s=600):
         age = 0
     if age > stale_s:
         return "선풍기 ?"
+    if fs["on"] and fs.get("idle"):
+        return "선풍기 ON(버튼 꺼짐)"
     return "선풍기 %s%s" % ("ON" if fs["on"] else "OFF", "(수동)" if str(fs.get("why", "")).startswith("수동") else "")
 
 

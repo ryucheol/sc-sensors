@@ -21,6 +21,9 @@
       Pi가 죽거나 연락이 끊기면 플러그가 스스로 꺼진다(11-29 Pi 재부팅 뒤 3주간 켜진 채 남은 사례). 0이면 안 씀.
       DP 9의 남은 시간은 늦게 반영될 때가 있어(건 직후엔 건 값 그대로) 마지막으로 건 시각(fan_state.json cd_ts)으로 판단. 꺼져 있을 때 타이머가
       남아 있으면 0으로 지운다(꺼진 상태에서 끝나면 오히려 켜지므로).
+버튼 꺼짐 감지(사용자 12-25): 플러그는 켰는데 idle_min(3)분 넘게 idle_w(5) W 미만이면 선풍기 본체 버튼이 꺼진 것으로 본다
+      (한파 밤에 다락 열을 지키려고 본체 버튼을 끈 사례 — 로그는 '켬'인데 실제로는 안 돎). 텔레그램 한 번, 다시 돌면 '복구' 한 번.
+      그동안 fan_on 표시는 만들지 않고(열모델 로그가 속지 않게) fan_status.json에 "idle": true.
 기기: tuya_keys.json 의 name "Fan"(type shelly 도 가능 — shelly_plug.make_device).
 설정: heater_config.json "fan": {"enabled":true,"on_delta":1.0,"off_delta":0.3,"require_heater":false,"run_after_min":5,
                                   "modes":["comfort"],"manual_hold_h":4,"sensor_stale_min":10}
@@ -39,7 +42,8 @@ DEFAULTS = {"enabled": True, "on_delta": 1.0, "off_delta": 0.3, "require_heater"
             "modes": ["comfort"], "manual_hold_h": 4, "sensor_stale_min": 10,
             "hot_on_c": 28.0, "hot_off_c": 27.0, "hot_need_presence": True, "summer_out_c": 22.0,
             "sleep_on_delta": 2.0, "sleep_off_delta": 1.0, "countdown_min": 30, "countdown_refresh_min": 10,
-            "frost_mix_floor_c": 8.0, "frost_on_delta": 1.5, "frost_off_delta": 0.5}
+            "frost_mix_floor_c": 8.0, "frost_on_delta": 1.5, "frost_off_delta": 0.5,
+            "idle_w": 5.0, "idle_min": 3}
 CD_DP = 9   # Tuya countdown_1(초). 끝나면 릴레이를 뒤집음
 
 
@@ -133,6 +137,29 @@ def countdown_plan(actual_on, cd_now, cd_ts, now, c):
     return 0 if cd_now else None
 
 
+def idle_check(st, on_read, watt, now, c):
+    """(순수) 버튼 꺼짐 감지 → (새 st, 보낼 문구|None, idle 여부).
+    on_read: 이번에 읽은 플러그 상태가 켜짐(방금 켠 분은 False로 넘겨 판단을 미룸). watt: DP 19 /10.
+    알림 표시(idle_alerted)는 플러그가 꺼져도 유지 — 버튼이 꺼진 채면 자동 제어가 켜고 끌 때마다 다시 알리지 않게."""
+    st = dict(st or {})
+    if not on_read or watt is None:
+        st.pop("low_since", None)
+        return st, None, False
+    if watt >= c.get("idle_w", 5.0):
+        st.pop("low_since", None)
+        if st.pop("idle_alerted", None):
+            return st, "✅ 선풍기 다시 돎(%.0f W)" % watt, False
+        return st, None, False
+    st.setdefault("low_since", now)
+    idle = now - st["low_since"] >= c.get("idle_min", 3) * 60
+    msg = None
+    if idle and not st.get("idle_alerted"):
+        st["idle_alerted"] = now
+        msg = ("⚠ 선풍기 플러그는 켰는데 %.0f W — 선풍기 본체 버튼이 꺼져 있습니다. "
+               "자동 순환을 쓰려면 본체 버튼을 켜 두세요(한파 밤 다락 보온용으로 일부러 껐다면 무시)" % watt)
+    return st, msg, idle
+
+
 def temps_from(latest, now, stale_min):
     out = {}
     for k, name in (("floor", "내부1층"), ("attic", "다락"), ("out", "바닥외부")):
@@ -204,12 +231,19 @@ def main(argv):
             st2["cd_ts"] = now if v else None
         except Exception as e:
             log("선풍기 자체 꺼짐 타이머 %s 실패: %s" % ("설정" if v else "해제", e))
-    if actual:
+    watt = (s.get("dps") or {}).get("19")
+    watt = watt / 10.0 if isinstance(watt, (int, float)) else None
+    st2, imsg, idle = idle_check(st2, actual and bool(cur), watt, now, c)
+    if imsg:
+        log(imsg)
+        plug_alert.notify(imsg)
+    if actual and not idle:
         open(P["flag"], "a").close()
     elif os.path.exists(P["flag"]):
         os.remove(P["flag"])
     json.dump(st2, open(P["state"], "w", encoding="utf-8"))
-    json.dump({"updated": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "on": actual, "why": why},
+    json.dump({"updated": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "on": actual, "why": why,
+               "watt": watt, "idle": idle},
               open(P["out"], "w", encoding="utf-8"), ensure_ascii=False)
     return 0
 

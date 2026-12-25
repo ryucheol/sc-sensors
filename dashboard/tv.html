@@ -364,7 +364,7 @@ function render(d) {
                               : '<span style="color:var(--dim)">대기</span>' + (h.stage ? ' <span style="color:var(--dim);font-size:1.5vw">· ' + h.stage + "단 설정</span>" : "");
   var aux = d.aux || {}, fan = d.fan || {};
   $("rowA").innerHTML = '<span class="chip' + (aux.on ? " on" : "") + '">보조 히터 ' + (aux.on ? "켜짐 " + Math.round(aux.watt || 0) + "W" : "꺼짐") + '</span>' +
-                        '<span class="chip' + (fan.on ? " on" : "") + '">선풍기 ' + (fan.on ? "켜짐" : "꺼짐") + '</span>';
+                        '<span class="chip' + (fan.on && !fan.idle ? " on" : "") + '">선풍기 ' + (fan.on ? (fan.idle ? "버튼 꺼짐" : "켜짐") : "꺼짐") + '</span>';
   $("rowB").innerHTML = '<span>오늘 <b>' + f1(h.today_kwh) + '</b> kWh' + (h.t_mass !== null && h.t_mass !== undefined ? ' · 벽·가구 <b>' + f1(h.t_mass) + '</b>°C' : "") + '</span>';
 
   var note = [];
