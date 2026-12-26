@@ -53,8 +53,15 @@ class Reset(unittest.TestCase):
 
     def test_warmup_after_heater_on(self):
         i = r.rate_info(self.rows(40, relay_from=35), [], T0 + 60 * 39)
-        self.assertTrue(i["calc"]); self.assertEqual(i["since_change"], 4)
-        self.assertEqual(r.fmt_info(i), "계산 중 4분")
+        self.assertTrue(i["calc"]); self.assertEqual(i["phase"], "heat"); self.assertEqual(i["left"], 4)
+        self.assertEqual(r.fmt_info(i), "🔥 가열 시작 · 반응까지 약 4분")
+
+    def test_rest_after_heater_off(self):
+        rows = [(T0 + 60 * k, 1.0 if k < 36 else 0.0, 22 + 0.01 * k) for k in range(40)]
+        i = r.rate_info(rows, [], T0 + 60 * 39)
+        self.assertEqual(i["phase"], "rest"); self.assertEqual(r.fmt_info(i), "⏸ 히터 쉼 · 1층 먼저 식는 중")
+        rows = [(T0 + 60 * k, 1.0 if k < 33 else 0.0, 22 + 0.01 * k) for k in range(40)]
+        self.assertFalse(r.rate_info(rows, [], T0 + 60 * 39)["calc"])        # 꺼짐은 5분 뒤 숫자
 
     def test_restart_from_change(self):
         rows = [(T0 + 60 * k, 0.0 if k < 20 else 1.0, 20 - 0.05 * k if k < 20 else 19 + 0.04 * (k - 20)) for k in range(40)]

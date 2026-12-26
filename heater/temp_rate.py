@@ -4,8 +4,10 @@
 
 thermal_log.csv(heater_control 1분 기록)의 1층 온도(t1)를 최소제곱 직선으로 맞춰 °C/h.
 계산 구간(사용자 12-26): 메인 히터(thermal_log relay)나 보조 히터(aux_log.csv on)가 켜지거나 꺼지면 그 시각부터
-다시 잰다. 변화가 없으면 최근 window_min(30)분. 상태가 바뀐 뒤 warmup_min(8)분 동안은 '계산 중' — 히터를 켜도
-1층 센서가 반응하기까지 6~9분(11월 실측)이고 0.1°C 단위라 그 전 값은 0 근처이거나 거꾸로 나옴.
+다시 잰다. 변화가 없으면 최근 window_min(30)분. 상태가 바뀐 직후엔 숫자 대신 상황(사용자 12-26):
+  켜짐 → '🔥 가열 시작 · 반응까지 약 N분'(warm_on_min 8분), 꺼짐 → '⏸ 히터 쉼 · 1층 먼저 식는 중'(warm_off_min 5분).
+  근거(12-25 16~24시 24번): 처음 3분 기울기의 방향 일치 꺼짐 1/12·켜짐 0/12, 5분 7/12·0/12, 8분 12/12·3/12
+  — 켜도 1층 센서는 5~8분 더 내려가고(반응 지연), 꺼지면 몇 분 그대로다가 성층으로 빨리 식음.
 표시는 °C/h와 °C/10분(소수 2자리)을 함께(사용자 12-26).
 점이 부족하거나 마지막 기록이 max_age_min(5)분보다 오래되면 None.
 """
@@ -57,27 +59,32 @@ def parse_tail(lines, now, window_min=30, max_age_min=5, col=5):
 
 
 def last_change(series):
-    """(순수) [(초, 상태)] → 마지막으로 상태가 바뀐 시각(바뀐 뒤 첫 점) 또는 None."""
-    t = None
+    """(순수) [(초, 상태)] → (마지막으로 바뀐 시각(바뀐 뒤 첫 점), 새 상태 bool) 또는 None."""
+    c = None
     for i in range(1, len(series)):
         if bool(series[i][1]) != bool(series[i - 1][1]):
-            t = series[i][0]
-    return t
+            c = (series[i][0], bool(series[i][1]))
+    return c
 
 
-def rate_info(rows, aux_rows, now, window_min=30, warmup_min=8, max_age_min=5, min_points=6):
+def rate_info(rows, aux_rows, now, window_min=30, warm_on_min=8, warm_off_min=5, max_age_min=5, min_points=5):
     """(순수) rows=[(초, relay, t1)], aux_rows=[(초, on)] → dict 또는 None.
-    {"rate": °C/h|None, "minutes": 계산 구간(분), "full": 30분 전체인지, "since_change": 변화 뒤 분|None, "calc": 계산 중}"""
+    {"rate": °C/h|None, "minutes": 계산 구간(분), "full": 30분 전체인지, "since_change": 변화 뒤 분|None,
+     "calc": 상황 표시 중, "phase": "heat"|"rest"(calc일 때), "left": 숫자까지 남은 분}"""
     if not rows or now - rows[-1][0] > max_age_min * 60:
         return None
     lo = now - window_min * 60
     recent = [r for r in rows if r[0] >= lo - 120]
     ch = [c for c in (last_change([(r[0], r[1]) for r in recent]),
-                      last_change([a for a in aux_rows if a[0] >= lo - 120])) if c is not None and c > lo]
-    start = max(ch) if ch else lo
-    since = (now - start) / 60.0 if ch else None
-    if since is not None and since < warmup_min:
-        return {"rate": None, "minutes": round(since), "full": False, "since_change": round(since), "calc": True}
+                      last_change([a for a in aux_rows if a[0] >= lo - 120])) if c is not None and c[0] > lo]
+    last = max(ch) if ch else None
+    start = last[0] if last else lo
+    since = (now - start) / 60.0 if last else None
+    if last:
+        need = warm_on_min if last[1] else warm_off_min
+        if since < need:
+            return {"rate": None, "minutes": round(since), "full": False, "since_change": round(since), "calc": True,
+                    "phase": "heat" if last[1] else "rest", "left": max(1, int(round(need - since)))}
     pts = [(r[0], r[2]) for r in rows if r[0] >= start]
     if len(pts) < min_points:
         return None
@@ -85,7 +92,7 @@ def rate_info(rows, aux_rows, now, window_min=30, warmup_min=8, max_age_min=5, m
     if s is None:
         return None
     mins = (now - start) / 60.0
-    return {"rate": round(s, 4), "minutes": int(round(mins)), "full": not ch, "since_change": None if not ch else round(since),
+    return {"rate": round(s, 4), "minutes": int(round(mins)), "full": not last, "since_change": None if not last else round(since),
             "calc": False}
 
 
@@ -135,7 +142,9 @@ def fmt_info(i, short=False):
     if not i:
         return "--"
     if i.get("calc"):
-        return "계산 중 %d분" % i.get("since_change", 0)
+        if i.get("phase") == "heat":
+            return "🔥 가열 시작 · 반응까지 약 %d분" % i.get("left", 1)
+        return "⏸ 히터 쉼 · 1층 먼저 식는 중"
     r = i["rate"]
     arw = "↗" if r >= 0.1 else ("↘" if r <= -0.1 else "→")
     return "%s %s°/h · %s°/10분" % (arw, _sgn(r, "%.1f"), _sgn(r / 6.0, "%.2f"))

@@ -19,7 +19,7 @@ class Msg(unittest.TestCase):
                          "1층 23.3° (↗ +0.7°/h · +0.12°/10분)  ·  다락 24.3°")
 
     def test_calc_and_unknown(self):
-        self.assertIn("(계산 중 3분)", o.build_message(L(20.0, 22.0, -7.0), N, {"calc": True, "since_change": 3}))
+        self.assertIn("(🔥 가열 시작 · 반응까지 약 3분)", o.build_message(L(20.0, 22.0, -7.0), N, {"calc": True, "phase": "heat", "left": 3}))
         self.assertIn("(--)", o.build_message(L(20.0, 22.0, -7.0), N, None))
 
     def test_stale(self):
