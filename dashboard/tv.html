@@ -351,14 +351,14 @@ function render(d) {
   var now = d.now, h = d.heater || {}, st = d.state || {}, s = d.sensors || {};
   temp("floor", s["내부1층"], now); temp("attic", s["다락"], now); temp("out", s["바깥외부"] || s["바닥외부"], now);
   // 1층 시간당 변화(최근 30분 직선, 12-26) — 아래 공기 줄에 넣으면 칸 밖으로 넘쳐 1층 칸 밑줄로 옮김
-  // 변화율: 히터(메인·보조) 상태가 바뀌면 그때부터 다시 잼, 처음 8분은 '계산 중'. °C/h · °C/10분 함께(12-26)
+  // 변화율: 히터(메인·보조) 상태가 바뀌면 그때부터 다시 잼, 처음 8분은 '계산 중'. °/h 하나(12-26)
   var fi = d.floor_rate_info;
   if (fi && fi.text && s["내부1층"]) {
     var fs = $("floor").querySelector(".s"), fr = fi.rate;
     var rc = fi.calc || fr === null ? "var(--dim)" : fr >= 0.1 ? "var(--heat)" : (fr <= -1.0 && fi.full) ? "var(--bad)" : fr <= -0.1 ? "#9fb7d8" : "var(--dim)";   // 히터 상태 변화 없이(30분 전체) 시간당 1°C 넘게 식을 때만 빨강 — 히터가 막 꺼진 뒤 하락은 정상
     var sg = function (v, n) { return (Math.abs(v) < 0.5 * Math.pow(10, -n) ? "±" : v > 0 ? "+" : "−") + Math.abs(v).toFixed(n); };
     var rtx = fi.calc || fr === null ? esc(fi.text)                      // '계산 중 N분'
-            : (fr >= 0.1 ? "↗ " : fr <= -0.1 ? "↘ " : "→ ") + sg(fr, 1) + "<small>°/h</small> · " + sg(fr / 6, 2) + "<small>°/10분</small>";
+            : (fr >= 0.1 ? "↗ " : fr <= -0.1 ? "↘ " : "→ ") + sg(fr, 1) + "<small>°/h</small>";
     fs.innerHTML = esc(fs.textContent) + '<br><span class="rt" style="color:' + rc + '">' + rtx + "</span>";
   }
 

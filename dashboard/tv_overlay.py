@@ -50,12 +50,14 @@ def fmt(t):
 
 
 def build_message(latest, now, info, stale_min=15):
-    """(순수) 오버레이 한 줄: 1층 온도(변화율 °C/h·°C/10분) · 다락 온도(사용자 12-26). 오래된 센서 값은 '--'."""
-    def t(name):
+    """(순수) 오버레이 한 줄: 1층 온도·습도(변화율) · 다락 온도(사용자 12-26). 오래된 센서 값은 '--'."""
+    def t(name, key="temp"):
         e = (latest or {}).get(name) or {}
-        v, ms = e.get("temp"), e.get("time_ms")
+        v, ms = e.get(key), e.get("time_ms")
         return v if (v is not None and ms and now - ms / 1000.0 <= stale_min * 60) else None
-    return "1층 %s° (%s)  ·  다락 %s°" % (fmt(t("내부1층")), fmt_info(info, short=True), fmt(t("다락")))
+    h = t("내부1층", "hum")
+    hs = "%d%%" % round(h) if h is not None else "--%"
+    return "1층 %s° %s (%s)  ·  다락 %s°" % (fmt(t("내부1층")), hs, fmt_info(info, short=True), fmt(t("다락")))
 
 
 def hide_for_dashboard(wanted, pkg):

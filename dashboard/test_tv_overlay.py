@@ -8,22 +8,22 @@ import tv_overlay as o
 N = 1_800_000_000
 
 
-def L(f, a, out, age=60):
+def L(f, a, out, age=60, hum=30.6):
     ms = (N - age) * 1000
-    return {"내부1층": {"temp": f, "time_ms": ms}, "다락": {"temp": a, "time_ms": ms}, "바닥외부": {"temp": out, "time_ms": ms}}
+    return {"내부1층": {"temp": f, "hum": hum, "time_ms": ms}, "다락": {"temp": a, "time_ms": ms}, "바닥외부": {"temp": out, "time_ms": ms}}
 
 
 class Msg(unittest.TestCase):
     def test_basic(self):
         self.assertEqual(o.build_message(L(23.3, 24.3, -6.6), N, {"rate": 0.7, "minutes": 30, "full": True}),
-                         "1층 23.3° (↗ +0.7°/h · +0.12°/10분)  ·  다락 24.3°")
+                         "1층 23.3° 31% (↗ +0.7°/h)  ·  다락 24.3°")
 
     def test_calc_and_unknown(self):
         self.assertIn("(🔥 가열 시작 · 반응까지 약 3분)", o.build_message(L(20.0, 22.0, -7.0), N, {"calc": True, "phase": "heat", "left": 3}))
         self.assertIn("(--)", o.build_message(L(20.0, 22.0, -7.0), N, None))
 
     def test_stale(self):
-        self.assertIn("1층 --°", o.build_message(L(23.3, 24.3, -6.6, age=3600), N, None))
+        self.assertIn("1층 --° --%", o.build_message(L(23.3, 24.3, -6.6, age=3600), N, None))
 
 
 class Hide(unittest.TestCase):
