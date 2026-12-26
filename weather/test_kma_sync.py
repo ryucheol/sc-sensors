@@ -106,9 +106,9 @@ class GetVilage(unittest.TestCase):
             ks.get_vilage("K", D(2026, 11, 11, 11, 30), fetch=lambda *a: [])
 
 
-def sfctm3_tokens(ta="5.1", hm="80", rn="-9.0", ca="3"):
+def sfctm3_tokens(ta="5.1", hm="80", rn="-9.0", ca="3", rn_day="-9.0"):
     t = ["0"] * 40
-    t[11], t[13], t[15], t[25] = ta, hm, rn, ca
+    t[11], t[13], t[15], t[16], t[25] = ta, hm, rn, rn_day, ca
     return t
 
 
@@ -118,8 +118,22 @@ class Obs(unittest.TestCase):
         self.assertEqual(r, ["2026-11-11 10:00", 5.1, 80, 0, 3])
 
     def test_rain_and_missing(self):
-        r = ks.obs_row("202611111000", sfctm3_tokens(ta="-99.0", rn="1.5"))
+        r = ks.obs_row("202611111000", sfctm3_tokens(ta="-99.0", rn="1.5", rn_day="2.0"))   # 한 시간 전 모름 → RN
         self.assertEqual(r[1], ""); self.assertEqual(r[3], 1.5)
+
+    def test_winter_rain_from_daily_total(self):
+        # 12-27: 겨울 RN은 3시간 단위 → 누적(RN_DAY) 차로 1시간 강수
+        p = sfctm3_tokens(rn_day="1.2"); c = sfctm3_tokens(rn="-9.0", rn_day="1.6")
+        self.assertEqual(ks.obs_row("202612271000", c, p)[3], 0.4)
+        self.assertEqual(ks.obs_row("202612270100", sfctm3_tokens(rn_day="0.3"), sfctm3_tokens(rn_day="5.0"))[3], 0.3)  # 새날
+        self.assertEqual(ks.obs_row("202612271000", sfctm3_tokens(rn_day="2.0"), sfctm3_tokens())[3], 2.0)  # 앞은 무강수
+        self.assertEqual(ks.obs_row("202612271000", sfctm3_tokens(), p)[3], 0)                              # 누적 없음
+
+    def test_get_obs_uses_previous_hour(self):
+        data = {"202612270900": sfctm3_tokens(rn_day="1.0"), "202612271000": sfctm3_tokens(rn_day="1.5")}
+        rows = ks.get_obs("K", D(2026, 12, 27, 10), D(2026, 12, 27, 10),
+                          fetch=lambda k, s, a, b: {t: v for t, v in data.items() if a <= t <= b})
+        self.assertEqual(len(rows), 1); self.assertEqual(rows[0][0], "2026-12-27 10:00"); self.assertEqual(rows[0][3], 0.5)
 
     def test_window_from_sheet_last(self):
         s, e = ks.obs_window(D(2026, 11, 11, 11, 42), "2026-11-11 08:00")
@@ -143,8 +157,8 @@ class Obs(unittest.TestCase):
             calls.append((tm1, tm2)); return {tm1: sfctm3_tokens()}
         ks.get_obs("K", D(2026, 11, 1, 0), D(2026, 11, 20, 5), fetch=fake)
         self.assertEqual(len(calls), 3)
-        self.assertEqual(calls[0], ("202611010000", "202611072300"))
-        self.assertEqual(calls[1][0], "202611080000")
+        self.assertEqual(calls[0], ("202610312300", "202611072200"))   # 한 시간 앞부터(강수 누적 차)
+        self.assertEqual(calls[1][0], "202611072300")
         self.assertEqual(calls[-1][1], "202611200500")
 
 

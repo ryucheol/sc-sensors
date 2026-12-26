@@ -40,7 +40,8 @@ FC_ROWS_PARAM = 2000           # 5일치 전 항목(1000이면 잘릴 수 있음
 STN = "236"                    # 부여 ASOS
 SKY_TXT = {1: "맑음", 3: "구름많음", 4: "흐림"}
 PTY_TXT = {1: "비", 2: "비/눈", 3: "눈", 4: "소나기", 5: "빗방울", 6: "빗방울눈날림", 7: "눈날림"}
-IDX_RN, IDX_CA = 15, 25        # kma_sfctm3: RN(1시간 강수) · CA_TOT(전운량)
+IDX_RN, IDX_CA = 15, 25        # kma_sfctm3: RN · CA_TOT(전운량)
+IDX_RN_DAY = 16                # RN_DAY: 그날 00시부터 누적 강수(mm). RN은 11~3월엔 3시간 강수(3·6·…시만) → 12-27부터 누적 차로 1시간 강수
 LAST_23 = None                 # 마지막 get_vilage의 어제 23시 발표 item(예보검증용)
 
 
@@ -159,11 +160,27 @@ def _obs_val(tok, i):
     return "" if v <= -9 else _num(v)
 
 
-def obs_row(tm, tok):
-    """kma_sfctm3 한 줄 → [시각, 기온, 습도, 강수, 운량]. 강수 결측(-9)=0(무강수)."""
+def hourly_rain(tm, tok, prev):
+    """(순수) 1시간 강수(mm). prev=바로 한 시간 전 토큰 또는 None.
+    누적(RN_DAY)의 차. 01시는 새날(누적 리셋)이라 그 값 그대로, 00시 값은 전날 합계라 23시와의 차.
+    누적 결측(-9)=0(무강수). 한 시간 전을 모르면 RN(4~10월 1시간, 겨울엔 3시간)을 대신 씀."""
+    day = _obs_val(tok, IDX_RN_DAY)
+    if day == "":
+        return 0
+    if tm[8:10] == "01":
+        return round(float(day), 1)
+    if prev is None:
+        rn = _obs_val(tok, IDX_RN)
+        return rn if rn != "" else 0
+    pd = _obs_val(prev, IDX_RN_DAY)
+    d = float(day) - (float(pd) if pd != "" else 0.0)
+    return _num(round(d if d >= 0 else float(day), 1))
+
+
+def obs_row(tm, tok, prev=None):
+    """kma_sfctm3 한 줄 → [시각, 기온, 습도, 강수(1시간), 운량]. prev=한 시간 전 토큰(강수 누적 차용)."""
     dt = datetime.datetime.strptime(tm, "%Y%m%d%H%M").strftime("%Y-%m-%d %H:%M")
-    rn = _obs_val(tok, IDX_RN)
-    return [dt, _obs_val(tok, ko.IDX["ta"]), _obs_val(tok, ko.IDX["hm"]), rn if rn != "" else 0,
+    return [dt, _obs_val(tok, ko.IDX["ta"]), _obs_val(tok, ko.IDX["hm"]), hourly_rain(tm, tok, prev),
             _obs_val(tok, IDX_CA)]
 
 
@@ -180,13 +197,19 @@ def obs_window(now, last_str):
 
 
 def get_obs(key, start, end, fetch=ko.fetch):
-    rows = []
-    t = start
+    """start 한 시간 전부터 받아(강수 누적 차용) start~end 행만 돌려줌."""
+    got = {}
+    t = start - datetime.timedelta(hours=1)
     while t <= end:
         t2 = min(end, t + datetime.timedelta(days=OBS_CHUNK_DAYS) - datetime.timedelta(hours=1))
-        got = fetch(key, STN, t.strftime("%Y%m%d%H00"), t2.strftime("%Y%m%d%H00"))
-        rows += [obs_row(tm, got[tm]) for tm in sorted(got)]
+        got.update(fetch(key, STN, t.strftime("%Y%m%d%H00"), t2.strftime("%Y%m%d%H00")))
         t = t2 + datetime.timedelta(hours=1)
+    rows = []
+    s0 = start.strftime("%Y%m%d%H00")
+    for tm in sorted(got):
+        if tm < s0: continue
+        ptm = (datetime.datetime.strptime(tm, "%Y%m%d%H%M") - datetime.timedelta(hours=1)).strftime("%Y%m%d%H%M")
+        rows.append(obs_row(tm, got[tm], got.get(ptm)))
     return rows
 
 
