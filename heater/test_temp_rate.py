@@ -66,9 +66,9 @@ class Reset(unittest.TestCase):
         self.assertTrue(r.rate_info(self.rows(40), aux, T0 + 60 * 39)["calc"])
 
     def test_fmt_info(self):
-        self.assertEqual(r.fmt_info({"rate": 0.7, "minutes": 30, "full": True}), "↗ +0.7/h · +0.12/10분")
-        self.assertEqual(r.fmt_info({"rate": -4.6, "minutes": 14, "full": False}, short=True), "↘ −4.6/h · −0.77/10분")
-        self.assertEqual(r.fmt_info({"rate": 0.02, "minutes": 30, "full": True}), "→ ±0.0/h · ±0.00/10분")
+        self.assertEqual(r.fmt_info({"rate": 0.7, "minutes": 30, "full": True}), "↗ +0.7°/h · +0.12°/10분")
+        self.assertEqual(r.fmt_info({"rate": -4.6, "minutes": 14, "full": False}, short=True), "↘ −4.6°/h · −0.77°/10분")
+        self.assertEqual(r.fmt_info({"rate": 0.02, "minutes": 30, "full": True}), "→ ±0.0°/h · ±0.00°/10분")
         self.assertEqual(r.fmt_info(None), "--")
 
 

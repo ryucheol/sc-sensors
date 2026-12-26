@@ -358,7 +358,7 @@ function render(d) {
     var rc = fi.calc || fr === null ? "var(--dim)" : fr >= 0.1 ? "var(--heat)" : (fr <= -1.0 && fi.full) ? "var(--bad)" : fr <= -0.1 ? "#9fb7d8" : "var(--dim)";   // 히터 상태 변화 없이(30분 전체) 시간당 1°C 넘게 식을 때만 빨강 — 히터가 막 꺼진 뒤 하락은 정상
     var sg = function (v, n) { return (Math.abs(v) < 0.5 * Math.pow(10, -n) ? "±" : v > 0 ? "+" : "−") + Math.abs(v).toFixed(n); };
     var rtx = fi.calc || fr === null ? esc(fi.text)                      // '계산 중 N분'
-            : (fr >= 0.1 ? "↗ " : fr <= -0.1 ? "↘ " : "→ ") + sg(fr, 1) + "<small>/h</small> · " + sg(fr / 6, 2) + "<small>/10분</small>";
+            : (fr >= 0.1 ? "↗ " : fr <= -0.1 ? "↘ " : "→ ") + sg(fr, 1) + "<small>°/h</small> · " + sg(fr / 6, 2) + "<small>°/10분</small>";
     fs.innerHTML = esc(fs.textContent) + '<br><span class="rt" style="color:' + rc + '">' + rtx + "</span>";
   }
 

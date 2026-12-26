@@ -130,7 +130,7 @@ def fmt_rate(r):
 
 
 def fmt_info(i, short=False):
-    """(순수) '↗ +0.7/h · +0.12/10분' / '계산 중 3분' / '--'(사용자 12-26: °C 빼고, 계산 구간 '(N분)'은 '/10분'과 헷갈려 뺌).
+    """(순수) '↗ +0.7°/h · +0.12°/10분' / '계산 중 3분' / '--'(사용자 12-26: °C→°, 계산 구간 '(N분)'은 '/10분'과 헷갈려 뺌).
     short는 옛 호출 호환용(같은 결과)."""
     if not i:
         return "--"
@@ -138,7 +138,7 @@ def fmt_info(i, short=False):
         return "계산 중 %d분" % i.get("since_change", 0)
     r = i["rate"]
     arw = "↗" if r >= 0.1 else ("↘" if r <= -0.1 else "→")
-    return "%s %s/h · %s/10분" % (arw, _sgn(r, "%.1f"), _sgn(r / 6.0, "%.2f"))
+    return "%s %s°/h · %s°/10분" % (arw, _sgn(r, "%.1f"), _sgn(r / 6.0, "%.2f"))
 
 
 if __name__ == "__main__":
