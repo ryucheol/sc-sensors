@@ -408,7 +408,10 @@ CLOCK_TEMP_JS = ("<script>(function(){if(!/CrKey/.test(navigator.userAgent))retu
     "pointer-events:none;white-space:nowrap';document.body.appendChild(b)}"
     "var s=d.sensors||{},now=Date.now();function g(n,k){var e=s[n]||{};return e.time_ms&&now-e.time_ms<900000?e[k]:null}"
     "var h=g('내부1층','hum'),fi=d.floor_rate_info||{};"
-    "b.textContent='🌡 1층 '+f(g('내부1층','temp'))+'° '+(h===null?'--':Math.round(h))+'% ('+(fi.text||'--')+')  ·  다락 '+f(g('다락','temp'))+'°'}"
+    "function e(x){return String(x).replace(/[&<>]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;'}[c]})}"
+    "var rt=e(fi.body||fi.text||'--');if(fi.est!==undefined&&fi.est!==null)rt='<span style=\"color:#ff9ecf\">'+rt+'</span>';"
+    "rt=(fi.main?'🔥':'')+(fi.aux?'<span style=\"font-size:.6em\">🔥</span>':'')+(fi.main||fi.aux?' ':'')+rt;"   # 큰 불=메인, 작은 불=보조   # 예상값은 분홍(12-26)
+    "b.innerHTML='🌡 1층 '+f(g('내부1층','temp'))+'° '+(h===null?'--':Math.round(h))+'% ('+rt+')  ·  다락 '+f(g('다락','temp'))+'°'}"
     "function load(){var x=new XMLHttpRequest();x.open('GET','/api/status?vis=clock&t='+Date.now());x.timeout=15000;"
     "x.onload=function(){if(x.status===200){try{draw(JSON.parse(x.responseText))}catch(e){}}};x.send()}"
     "load();setInterval(load,60000)})()</script>")
@@ -457,6 +460,8 @@ def _floor_rate_info(now_ts):
         i = floor_rate_info(now_ts)
         if i is not None:
             i["text"] = fmt_info(i)
+            from temp_rate import fmt_body
+            i["body"] = fmt_body(i)
         return i
     except Exception:
         return None

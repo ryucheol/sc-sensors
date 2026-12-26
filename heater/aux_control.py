@@ -11,7 +11,12 @@
      목표−boost_off_gap_c(0.0) 이상이면 끔 → 사람이 오기 전 빨리 데움. (11-22: 목표−0.3에서 끄면 영하에선 메인 혼자
      손실을 겨우 넘겨 마지막 0.3°C에 몇 시간 — 2노드 계산 13.1h vs 끝까지 켜면 7.3h. 무인이라 소음 무관 → 목표까지)
   4) 메인 고장 백업: 동파 모드인데 메인 플러그가 켜져 있으나 가열 안 됨(heater_ok=false)·통신 끊김이면 1층 < frost_off_c 동안 켬.
-  그 밖(재실 난방·취침, 동파 평시)엔 끔.
+  3b) 재실 난방 보강(12-26): comfort(도착 예열 아님)에서 메인이 assist_after_min(12)분 이상 연속 가동 중, 1층 < 켬 기준이고
+     최근 12분 추세(temp_rate)가 ≤ assist_rate_c(0, 하락·정체)이거나, 1층 ≤ 기준−assist_far_c(1.0)인데 회복이
+     assist_slow_rate_c(+0.5°C/h)보다 느리면 켬. 추세를 못 구하면 assist_fallback_min(30)분 + 기준 아래로 대신.
+     끔 기준(설정 off)에 닿거나 메인이 꺼지면 끔 — 메인은 heater_control assist_hold로 계속 돈다(12-26). 12-24~26 40주기 백테스트: 12분 규칙 헛켜짐 0
+     (10분이면 4회). 1층 ≤ 기준−assist_hard_c(0.5)면 가동 시간·추세와 무관하게 바로 켬. 'assist': false로 끔.
+  그 밖(취침, 동파 평시)엔 끔.
 자가 점검(11-20): 도착 예약이 있고 아직 예열 전(동파 모드)이며 도착까지 selftest_before_h(14) 안이면, 그 예약에 한 번
          최대 selftest_s(90)초 켜서 전력을 잰다(5초마다, 넘으면 조기 종료)(재실·수동 끄기 중엔 안 함). 켜진 동안의 실측도 반영(≥ok_w 정상, <bad_w가 2분 → 안 됨).
          결과 heat_ok(True/False/None)를 aux_status.json에 쓰고, 메인 제어기는 heat_ok=False면 예열 계산에서 보조를 뺀다
@@ -33,6 +38,8 @@ P = {k: os.path.join(BASE, v) for k, v in {
     "latest": "latest.json", "cmd": "aux_cmd.json", "mine": "aux_state.json", "out": "aux_status.json",
     "log": "aux.log", "presence": "presence_state.json"}.items()}
 DEFAULTS = {"enabled": True, "frost_on_c": 2.5, "frost_off_c": 4.0, "boost_gap_c": 1.0, "boost_off_gap_c": 0.0, "manual_hold_h": 2,
+            "assist": True, "assist_after_min": 12, "assist_rate_c": 0.0, "assist_far_c": 1.0, "assist_slow_rate_c": 0.5,
+            "assist_fallback_min": 30, "assist_hard_c": 0.5,
             "deadman_s": 1800, "sensor_stale_min": 15,
             "selftest_before_h": 14, "selftest_s": 90, "ok_w": 100, "bad_w": 50, "bad_after_s": 120}
 
@@ -66,8 +73,17 @@ def floor_temp(latest, now, stale_min):
     return t if (t is not None and ms and now - ms / 1000.0 <= stale_min * 60) else None
 
 
-def decide(now, c, state, status, t1, cmd, cur_on):
-    """순수 판단 → (켤까, 이유). t1 = 1층(신선할 때만, 아니면 None)."""
+def status_fresh(status, now, stale_min):
+    """heater_status.json 'updated'(로컬 시각 문자열)가 stale_min 안인지(순수). 없거나 못 읽으면 False."""
+    try:
+        ts = time.mktime(time.strptime(str(status.get("updated")), "%Y-%m-%d %H:%M:%S"))
+    except (ValueError, TypeError, OverflowError):
+        return False
+    return now - ts <= stale_min * 60
+
+
+def decide(now, c, state, status, t1, cmd, cur_on, rate=None):
+    """순수 판단 → (켤까, 이유). t1 = 1층(신선할 때만, 아니면 None). rate = 1층 최근 12분 추세 °C/h(없으면 None)."""
     state, status, cmd = state or {}, status or {}, cmd or {}
     # 1) 동파 위험(최우선)
     if t1 is not None:
@@ -83,6 +99,25 @@ def decide(now, c, state, status, t1, cmd, cur_on):
         target = state.get("on", 23)
         on = t1 < target - c["boost_off_gap_c"] if cur_on else t1 < target - c["boost_gap_c"]
         return on, "예열 보강(무인): 1층 %.1f°C, 목표 %.1f" % (t1, target)
+    # 3b) 재실 난방 보강(12-26 사용자: "메인 자력으로 오르거나 유지되면 보조는 끄자"): 메인이 assist_after_min 연속
+    #     가동했는데도 1층이 켬 기준 아래면 켬, 메인이 꺼지면(끔 기준 도달) 끔 → 다음 주기는 메인 혼자 먼저 시도.
+    if mode == "comfort" and c.get("assist", True) and t1 is not None:
+        on_th = state.get("on", 23)
+        relay = bool(status.get("relay")) and status_fresh(status, now, c["sensor_stale_min"])
+        onm = status.get("on_minutes") or 0
+        off_th = state.get("off", on_th + 0.5)
+        if relay and cur_on and t1 < off_th:      # 12-26: 끔 기준에서 보조만 끄고 메인은 계속(heater_control assist_hold)
+            return True, "난방 보강: 끔 기준 %.1f°C까지, 1층 %.1f°C" % (off_th, t1)
+        if t1 <= on_th - c["assist_hard_c"]:      # 12-26 사용자: 기준−0.5 이하면 무조건 메인+보조
+            return True, "난방 보강: 1층 %.1f°C ≤ 기준−%.1f → 메인+보조 전력" % (t1, c["assist_hard_c"])
+        if relay and t1 < on_th:
+            if rate is not None and onm >= c["assist_after_min"]:
+                if rate <= c["assist_rate_c"]:
+                    return True, "난방 보강: 메인 %d분에도 1층 %.1f°C < %.1f, %+.2f°C/h(하락·정체)" % (onm, t1, on_th, rate)
+                if t1 <= on_th - c["assist_far_c"] and rate < c["assist_slow_rate_c"]:
+                    return True, "난방 보강: 1층 %.1f°C(기준−%.1f 이하), 회복 %+.2f°C/h 느림" % (t1, c["assist_far_c"], rate)
+            elif rate is None and onm >= c["assist_fallback_min"]:
+                return True, "난방 보강: 메인 %d분 연속에도 1층 %.1f°C < %.1f(추세 없음)" % (onm, t1, on_th)
     # 4) 메인 고장 백업(동파 모드)
     if mode == "frost" and t1 is not None and t1 < c["frost_off_c"] + 1:
         bad = (status.get("relay") and status.get("heater_ok") is False) or (status.get("status_fail_streak") or 0) >= 3
@@ -167,7 +202,14 @@ def main(argv):
         return 1
     import plug_alert; plug_alert.check("보조 히터", True)
     t1 = floor_temp(load(P["latest"], {}), now, c["sensor_stale_min"])
-    want, why = decide(now, c, load(P["state"], {}), load(P["status"], {}), t1, load(P["cmd"], {}), bool(cur))
+    rate = None
+    try:
+        import temp_rate
+        ri = temp_rate.floor_rate_info(now, window_min=12)
+        rate = ri.get("rate") if ri else None
+    except Exception as e:
+        log("1층 추세 계산 실패: %s" % e)
+    want, why = decide(now, c, load(P["state"], {}), load(P["status"], {}), t1, load(P["cmd"], {}), bool(cur), rate)
     if dry:
         print("now=%s want=%s | %s" % (cur, want, why)); return 0
     mine = load(P["mine"], {}) or {}

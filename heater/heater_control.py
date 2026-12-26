@@ -595,6 +595,39 @@ def decide_relay(mode, on_th, off_th, t_ctl, ctl_stale, cur_relay):
     if t_ctl >= off_th: return False  # 경계값(=off_th) 보고 시 즉시 OFF → 오버슈트·초과가열 감소
     return cur_relay
 
+def assist_hold_decide(mode, off_th, t_ctl, ctl_stale, cur_relay, want, hold, aux_recent, margin=0.5, source=None):
+    """(순수) 12-26 사용자: 메인만으론 부족해 보조가 합세한 주기에 끔 기준에 닿으면 보조만 끄고 메인은 계속.
+    → (want, hold). 메인은 끔 기준+margin(과열 상한)에서만 끔. comfort·센서 정상·메인 켜짐일 때만, 메인이 꺼지면 해제.
+    무인 도착 예열(source=arrival)은 제외 — 보조 규칙(aux_control 3)이 따로 있고 사람 없을 때 0.5°C 더 데울 이유 없음."""
+    if mode != "comfort" or source == "arrival" or ctl_stale or not cur_relay:
+        return want, False
+    if t_ctl >= off_th + margin:
+        return False, False
+    if want is False and (hold or aux_recent):
+        return True, True
+    return want, hold
+
+
+def aux_recent_on(path=None, now_ts=None, window_s=180):
+    """aux_log.csv 마지막 몇 줄에 window_s 안의 켜짐(on=1)이 있는지. 보조가 같은 분에 먼저 꺼져도 합세 주기로 본다."""
+    now_ts = time.time() if now_ts is None else now_ts
+    try:
+        with open(path or os.path.join(BASE, "aux_log.csv"), "rb") as fh:
+            fh.seek(0, 2); fh.seek(max(0, fh.tell() - 400))
+            lines = fh.read().decode("utf-8", "replace").splitlines()[1:]
+    except OSError:
+        return False
+    for ln in lines[-5:]:
+        f = ln.split(",")
+        try:
+            ts = time.mktime(datetime.datetime.strptime(f[0], "%Y-%m-%d %H:%M:%S").timetuple())
+            if f[1].strip() == "1" and now_ts - ts <= window_s:
+                return True
+        except (ValueError, IndexError):
+            continue
+    return False
+
+
 def apply_relay(d, want):
     (d.turn_on() if want else d.turn_off())
     time.sleep(1)
@@ -797,6 +830,14 @@ def main():
                         % (prev_mode, st["mode"], on_th, off_th, ctl_sensor, t_ctl, st.get("source")))
                 prev_mode = st["mode"]
             want = decide_relay(st["mode"], on_th, off_th, t_ctl, ctl_stale, cur_relay)
+            hold0 = bool(st.get("assist_hold"))
+            want, hold = assist_hold_decide(st["mode"], off_th, t_ctl, ctl_stale, cur_relay, want, hold0,
+                                            aux_recent_on() if (cur_relay and not ctl_stale and t_ctl is not None and t_ctl >= off_th) else False,
+                                            cfg.get("assist_hold_margin", 0.5), st.get("source"))
+            if hold != hold0:
+                st["assist_hold"] = hold; save_atomic(STATE, st)
+                log("보조 합세 주기: %s°C 끔 기준 도달 → 보조만 끄고 메인 유지(상한 %.1f°C)" % (t_ctl, off_th + cfg.get("assist_hold_margin", 0.5))
+                    if hold else "보조 합세 유지 해제(메인 꺼짐·상한·모드 변경)")
             man = st.get("manual")
             if man and st.get("last_cmd_ts", 0) > man.get("ts", 0):   # 그 뒤 모드 명령이 있었으면 수동 해제
                 st.pop("manual", None); man = None; save_atomic(STATE, st)

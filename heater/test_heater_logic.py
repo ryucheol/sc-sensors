@@ -20,6 +20,18 @@ def st(mode="frost", source="default", last_cmd_ts=0, **kw):
 def at(h, m=0, base=FRI): return base.replace(hour=h, minute=m)
 
 class Hysteresis(unittest.TestCase):
+    def test_assist_hold(self):
+        f = hc.assist_hold_decide
+        self.assertEqual(f("comfort", 24, 24.0, False, True, False, False, True), (True, True))    # 보조 합세 → 메인 유지
+        self.assertEqual(f("comfort", 24, 24.0, False, True, False, False, False), (False, False)) # 메인 혼자 도달 → 평소대로 끔
+        self.assertEqual(f("comfort", 24, 24.3, False, True, False, True, False), (True, True))    # 유지 중
+        self.assertEqual(f("comfort", 24, 23.6, False, True, True, True, False), (True, True))     # 내려가도 유지
+        self.assertEqual(f("comfort", 24, 24.5, False, True, False, True, True), (False, False))   # 상한 → 끔
+        self.assertEqual(f("sleep", 23, 23.2, False, True, False, True, True), (False, False))     # 취침 → 원래 규칙
+        self.assertEqual(f("comfort", 24, 24.1, True, True, True, True, True), (True, False))      # 센서 낡음 → 해제
+        self.assertEqual(f("comfort", 24, 23.0, False, False, True, True, False), (True, False))   # 메인 꺼져 있으면 해제
+        self.assertEqual(f("comfort", 24, 24.0, False, True, False, False, True, 0.5, "arrival"), (False, False))  # 무인 예열 제외
+
     def test_on_below(self):   self.assertTrue(hc.decide_relay("frost", 3, 5, 2.9, False, False))
     def test_off_above(self):  self.assertFalse(hc.decide_relay("frost", 3, 5, 5.1, False, True))
     def test_band_holds_on(self):  self.assertTrue(hc.decide_relay("frost", 3, 5, 4.0, False, True))

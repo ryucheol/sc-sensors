@@ -54,14 +54,30 @@ class Reset(unittest.TestCase):
     def test_warmup_after_heater_on(self):
         i = r.rate_info(self.rows(40, relay_from=35), [], T0 + 60 * 39)
         self.assertTrue(i["calc"]); self.assertEqual(i["phase"], "heat"); self.assertEqual(i["left"], 4)
-        self.assertEqual(r.fmt_info(i), "🔥 가열 시작 · 반응까지 약 4분")
+        self.assertEqual(r.fmt_info(i), "🔥 ≈+2.0°/h"); self.assertIsNone(i["rate"])
 
     def test_rest_after_heater_off(self):
         rows = [(T0 + 60 * k, 1.0 if k < 36 else 0.0, 22 + 0.01 * k) for k in range(40)]
         i = r.rate_info(rows, [], T0 + 60 * 39)
-        self.assertEqual(i["phase"], "rest"); self.assertEqual(r.fmt_info(i), "⏸ 히터 쉼 · 1층 먼저 식는 중")
+        self.assertEqual(i["phase"], "rest"); self.assertEqual(r.fmt_info(i), "-.-°/h")
         rows = [(T0 + 60 * k, 1.0 if k < 33 else 0.0, 22 + 0.01 * k) for k in range(40)]
         self.assertFalse(r.rate_info(rows, [], T0 + 60 * 39)["calc"])        # 꺼짐은 5분 뒤 숫자
+
+    def test_rest_estimate(self):
+        rows = [(T0 + 60 * k, 1.0 if k < 36 else 0.0, 24.0, -6.0) for k in range(40)]   # 1층 24, 바깥 −6
+        i = r.rate_info(rows, [], T0 + 60 * 39)
+        self.assertAlmostEqual(i["est"], -2.6, places=1); self.assertIsNone(i["rate"])   # rate는 비워 둠(보조 판단·도달 예상에 안 씀)
+        self.assertEqual(r.fmt_info(i), "≈−2.6°/h")
+        aux = [(T0 + 60 * k, 1 if k < 37 else 0) for k in range(40)]                   # 보조만 꺼지고 메인 켜짐 → 예상 없음
+        rows_on = [(T0 + 60 * k, 1.0, 24.0, -6.0) for k in range(40)]
+        i = r.rate_info(rows_on, aux, T0 + 60 * 39)
+        self.assertEqual(i["phase"], "rest"); self.assertAlmostEqual(i["est"], 2.0)          # 보조 꺼짐, 메인만 → +2.0
+        aux_on = [(T0 + 60 * k, 1 if k >= 37 else 0) for k in range(40)]                  # 메인 켜진 채 보조 켬 → +4.2
+        i = r.rate_info(rows_on, aux_on, T0 + 60 * 39)
+        self.assertEqual(r.fmt_info(i), "🔥🔸 ≈+4.2°/h"); self.assertEqual(r.fmt_body(i), "≈+4.2°/h")
+        rows_off = [(T0 + 60 * k, 1.0 if k < 36 else 0.0, 24.0, -6.0) for k in range(40)]
+        aux_keep = [(T0 + 60 * k, 1) for k in range(40)]                                    # 메인 꺼짐, 보조 계속 → −2.6+2.2
+        self.assertAlmostEqual(r.rate_info(rows_off, aux_keep, T0 + 60 * 39)["est"], -0.4, places=1)
 
     def test_restart_from_change(self):
         rows = [(T0 + 60 * k, 0.0 if k < 20 else 1.0, 20 - 0.05 * k if k < 20 else 19 + 0.04 * (k - 20)) for k in range(40)]
@@ -78,6 +94,20 @@ class Reset(unittest.TestCase):
     def test_aux_change_counts(self):
         aux = [(T0 + 60 * k, 0.0 if k < 36 else 1.0) for k in range(40)]
         self.assertTrue(r.rate_info(self.rows(40), aux, T0 + 60 * 39)["calc"])
+
+    def test_history_estimate(self):
+        # 메인 켜짐 주기 두 번: 켜진 뒤 8분 동안 1층이 −3°C/h로 내려감 → 세 번째 켜짐 직후(전환 사례 1번) 예상 ≈ −3.0
+        rows = []; t = 23.5; k = 0
+        for cyc in range(3):
+            for m in range(20):                      # 켜짐 20분: 처음 9분 −0.05/분, 이후 +0.1/분
+                t += -0.05 if m < 9 else 0.1; rows.append((T0 + 60 * k, 1.0, t, -6.0)); k += 1
+            if cyc < 2:
+                for m in range(10):                  # 꺼짐 10분
+                    t -= 0.08; rows.append((T0 + 60 * k, 0.0, t, -6.0)); k += 1
+        start = len(rows) - 20
+        now = rows[start + 2][0]
+        i = r.rate_info(rows[:start + 3], [], now)
+        self.assertTrue(i["calc"]); self.assertAlmostEqual(i["est"], -3.0, places=1); self.assertEqual(i["est_n"], 1)   # 첫 주기는 기록 시작이라 전환 아님
 
     def test_fmt_info(self):
         self.assertEqual(r.fmt_info({"rate": 0.7, "minutes": 30, "full": True}), "↗ +0.7°/h")
