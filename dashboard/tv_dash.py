@@ -300,6 +300,31 @@ def series(now_ts):
     return out
 
 
+def series_1h(now_ts, minutes=62):
+    """지난 1시간 확대 그래프용 1분 원자료: [epoch, 1층, 다락, relay, 보조]. (사용자 12-26: 24시간 옆에 나란히)"""
+    t0 = now_ts - minutes * 60
+    aux = []
+    for ln in tail_lines(os.path.join(BASE, "aux_log.csv"), 12_000):
+        p = ln.split(",")
+        try:
+            aux.append((time.mktime(time.strptime(p[0], "%Y-%m-%d %H:%M:%S")), p[1].strip() == "1"))
+        except Exception:
+            continue
+    out = []; ai = 0; aon = False
+    for ln in tail_lines(os.path.join(BASE, "thermal_log.csv"), 12_000):
+        p = ln.split(",")
+        if len(p) < 11: continue
+        try:
+            ts = time.mktime(time.strptime(p[0], "%Y-%m-%d %H:%M:%S"))
+        except Exception:
+            continue
+        while ai < len(aux) and aux[ai][0] <= ts + 30:
+            aon = aux[ai][1]; ai += 1
+        if ts < t0: continue
+        out.append([int(ts), fnum(p[5]), fnum(p[7]), 1 if p[2] == "1" else 0, 1 if aon else 0])
+    return out
+
+
 RADIO_LAST = os.path.join(BASE, "tv_radio_last")       # tv_cast.py와 같은 파일(마지막으로 들은 방송)
 
 
@@ -407,6 +432,7 @@ def status():
         "floor_rate_info": _floor_rate_info(now_ts),
         "forecast": {"hourly": hourly, "daily": fc.get("daily") or {}, "base": fc.get("base")},
         "series": series(now_ts),
+        "series1h": series_1h(now_ts),
         "timer": timer_info(now_ts),
         "calendar": calendar_info(now_ts),
         **radio_info(),

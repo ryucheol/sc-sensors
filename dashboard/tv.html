@@ -180,7 +180,7 @@
       <span><i style="background:var(--out)"></i>바깥</span>
       <span><i style="background:var(--floor);opacity:.25;height:1vw"></i>목표</span>
       <span><i style="background:var(--heat);height:.6vw"></i>히터 켜짐</span>
-      <span style="margin-left:auto">지난 24시간</span>
+      <span style="margin-left:auto">24시간 │ 1시간 확대</span>
     </div>
     <div id="chartBox"><canvas id="chart"></canvas></div>
   </section>
@@ -433,7 +433,7 @@ function render(d) {
   });
   $("daily").innerHTML = dh;
   renderSched(d.calendar, now);
-  drawChart(d.series || [], now, st);
+  drawChart(d.series || [], now, st, d.series1h || []);
   fitPanels();
   setTimeout(beacon, 1500);
 }
@@ -498,13 +498,16 @@ function beacon() {
   var x = new XMLHttpRequest(); x.open("GET", "/api/beacon?" + encodeURIComponent(JSON.stringify(info))); x.send();
 }
 
-function drawChart(rows, now, st) {
+function drawChart(rows, now, st, rows1h) {
   var c = $("chart"), dpr = window.devicePixelRatio || 1;
   var W = c.clientWidth, H = c.clientHeight; if (W < 10 || H < 10) return;
   c.width = W * dpr; c.height = H * dpr;
   var g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
   var fs = Math.max(14, W / 48); g.font = fs + "px sans-serif";
-  var L = fs * 3, R = fs * 0.8, T = fs * 0.6, B = fs * 1.8, pw = W - L - R, ph = H - T - B;
+  // 왼쪽 69% = 24시간, 오른쪽 = 지난 1시간 확대(사용자 12-26). 세로 화면(좁음)은 24시간만.
+  // TV 캐스트는 CSS 폭이 작아(960) 글자 크기 기준으로 가리면 안 됨 → 가로 화면이면 나란히
+  var zoom = rows1h && rows1h.length > 5 && innerWidth > innerHeight, SW = zoom ? W * 0.69 : W;
+  var L = fs * 3, R = fs * 0.8, T = fs * 0.6, B = fs * 1.8, pw = SW - L - R, ph = H - T - B;
   var t0 = now - 24 * 3600, lo = 99, hi = -99;
   rows.forEach(function (r) { [1, 2, 3].forEach(function (k) { if (r[k] !== null) { lo = Math.min(lo, r[k]); hi = Math.max(hi, r[k]); } }); });
   if (lo > hi) { lo = 0; hi = 25; }
@@ -529,12 +532,12 @@ function drawChart(rows, now, st) {
   g.globalAlpha = 1;
   // 격자
   g.strokeStyle = col("--line"); g.fillStyle = col("--dim"); g.lineWidth = 1; g.textAlign = "right"; g.textBaseline = "middle";
-  for (var v = lo; v <= hi; v += 5) { g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(W - R, Y(v)); g.stroke(); g.fillText(v + "°", L - fs * 0.4, Y(v)); }
+  for (var v = lo; v <= hi; v += 5) { g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(SW - R, Y(v)); g.stroke(); g.fillText(v + "°", L - fs * 0.4, Y(v)); }
   g.textAlign = "center"; g.textBaseline = "top";
   var h0 = new Date(t0 * 1000); h0.setMinutes(0, 0, 0);
   for (var t = h0.getTime() / 1000 + 3600; t <= now; t += 3600) {
     var hr = new Date(t * 1000).getHours();
-    if (hr % 3 === 0) { g.fillText(hr + "시", X(t), T + ph + fs * 0.4); g.beginPath(); g.moveTo(X(t), T); g.lineTo(X(t), T + ph); g.globalAlpha = .4; g.stroke(); g.globalAlpha = 1; }
+    if (hr % (pw < fs * 40 ? 6 : 3) === 0) { g.fillText(hr + "시", X(t), T + ph + fs * 0.4); g.beginPath(); g.moveTo(X(t), T); g.lineTo(X(t), T + ph); g.globalAlpha = .4; g.stroke(); g.globalAlpha = 1; }
   }
   // 선
   [[1, "--floor", 3], [2, "--attic", 2.2], [3, "--out", 2.2]].forEach(function (s) {
@@ -546,6 +549,64 @@ function drawChart(rows, now, st) {
     });
     g.stroke();
   });
+  if (!zoom) return;
+  // 24시간 쪽에 '지난 1시간' 구간 옅게
+  g.fillStyle = col("--text"); g.globalAlpha = 0.07; g.fillRect(X(now - 3600), T, X(now) - X(now - 3600), ph); g.globalAlpha = 1;
+  drawZoom(g, SW, W, T, ph, fs, rows1h, now, st, col);
+}
+
+// 지난 1시간 확대: 1분 원자료, 세로축 자동(0.5° 눈금), 히터·보조 막대, 히터 바뀐 때 점선
+function drawZoom(g, x0, W, T, ph, fs, rows, now, st, col) {
+  fs = fs * 0.85; g.font = fs + "px sans-serif";                       // 좁은 칸이라 글자 조금 작게
+  var L = x0 + fs * 3.4, R = fs * 0.8, pw = W - L - R, t0 = now - 3600, lo = 99, hi = -99;
+  rows.forEach(function (r) { [1, 2].forEach(function (k) { if (r[k] !== null && r[0] >= t0) { lo = Math.min(lo, r[k]); hi = Math.max(hi, r[k]); } }); });
+  if (lo > hi) return;
+  if (st && st.on != null && st.off != null && st.on >= lo - 1.5 && st.off <= hi + 1.5) { lo = Math.min(lo, st.on); hi = Math.max(hi, st.off); }
+  lo = Math.floor((lo - 0.1) * 2) / 2; hi = Math.ceil((hi + 0.1) * 2) / 2;
+  if (hi - lo < 1) { var m = (hi + lo) / 2; lo = Math.floor((m - 0.5) * 2) / 2; hi = lo + 1; }
+  var step = hi - lo > 4 ? 1 : 0.5;
+  function X(ts) { return L + (ts - t0) / 3600 * pw; }
+  function Y(v) { return T + (hi - v) / (hi - lo) * ph; }
+  // 구분선
+  g.strokeStyle = col("--line"); g.lineWidth = 1; g.beginPath(); g.moveTo(x0 + fs * 0.3, T); g.lineTo(x0 + fs * 0.3, T + ph); g.stroke();
+  if (st && st.on != null && st.off != null && st.on >= lo && st.off <= hi) {
+    g.fillStyle = col("--floor"); g.globalAlpha = 0.22; g.fillRect(L, Y(st.off), pw, Math.max(2, Y(st.on) - Y(st.off))); g.globalAlpha = 1;
+  }
+  var hb = Math.max(4, fs * 0.35);
+  for (var i = 0; i < rows.length; i++) {
+    var x1 = Math.max(L, X(rows[i][0])), x2 = i + 1 < rows.length ? X(rows[i + 1][0]) : X(now);
+    if (x2 <= L) continue;
+    if (rows[i][3]) { g.fillStyle = col("--heat"); g.globalAlpha = 0.85; g.fillRect(x1, T + ph - hb, Math.max(1, x2 - x1), hb); }
+    if (rows[i][4]) { g.fillStyle = col("--heat"); g.globalAlpha = 0.45; g.fillRect(x1, T + ph - hb * 2.2, Math.max(1, x2 - x1), hb); }
+    g.globalAlpha = 1;
+    if (i > 0 && rows[i][0] >= t0 && (rows[i][3] !== rows[i - 1][3] || rows[i][4] !== rows[i - 1][4])) {
+      g.strokeStyle = col("--heat"); g.globalAlpha = 0.45; g.setLineDash([fs * 0.25, fs * 0.25]);
+      g.beginPath(); g.moveTo(X(rows[i][0]), T); g.lineTo(X(rows[i][0]), T + ph); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
+    }
+  }
+  g.strokeStyle = col("--line"); g.fillStyle = col("--dim"); g.lineWidth = 1; g.textAlign = "right"; g.textBaseline = "middle";
+  for (var v = lo; v <= hi + 1e-6; v += step) {
+    g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(W - R, Y(v)); g.stroke();
+    g.fillText(v.toFixed(step < 1 ? 1 : 0) + "°", L - fs * 0.3, Y(v));
+  }
+  g.textAlign = "center"; g.textBaseline = "top";
+  var m0 = Math.ceil(t0 / 1800) * 1800;                                  // 30분 눈금(20분은 글자가 겹침)
+  for (var t = m0; t <= now; t += 1800) {
+    var d = new Date(t * 1000);
+    g.fillText(d.getHours() + ":" + ("0" + d.getMinutes()).slice(-2), X(t), T + ph + fs * 0.4);
+    g.beginPath(); g.moveTo(X(t), T); g.lineTo(X(t), T + ph); g.globalAlpha = .4; g.stroke(); g.globalAlpha = 1;   // 왼쪽처럼 회색 실선(12-26)
+  }
+  g.save(); g.beginPath(); g.rect(L, T - 2, pw, ph + 4); g.clip();
+  [[1, "--floor", 3], [2, "--attic", 2.2]].forEach(function (s) {
+    g.strokeStyle = col(s[1]); g.lineWidth = s[2]; g.lineJoin = "round"; g.beginPath(); var pen = false, prev = 0;
+    rows.forEach(function (r) {
+      var v = r[s[0]]; if (v === null || r[0] - prev > 300) pen = false; prev = r[0];
+      if (v === null) return;
+      if (!pen) { g.moveTo(X(r[0]), Y(v)); pen = true; } else g.lineTo(X(r[0]), Y(v));
+    });
+    g.stroke();
+  });
+  g.restore();
 }
 
 // 리모컨 CH▲ / CH▼ (키보드 PgUp / PgDn): 라디오 방송 앞 / 뒤로(꺼져 있으면 마지막 방송 켜기). 길게 눌러 반복되는 건 무시.
@@ -637,7 +698,7 @@ function load() {
 var shifts = [[0, 0], [4, 3], [-3, 4], [3, -4], [-4, -3]], si = 0;
 setInterval(function () { si = (si + 1) % shifts.length; $("wrap").style.transform = "translate(" + shifts[si][0] + "px," + shifts[si][1] + "px)"; }, 600000);
 setTimeout(function () { location.reload(); }, 6 * 3600 * 1000);
-window.addEventListener("resize", function () { if (last) { drawChart(last.series || [], last.now, last.state); fitPanels(); } });
+window.addEventListener("resize", function () { if (last) { drawChart(last.series || [], last.now, last.state, last.series1h || []); fitPanels(); } });
 tick(); setInterval(tick, 1000);
 load(); setInterval(load, 30000);
 </script>
