@@ -7,6 +7,9 @@ TvOverlay REST: POST http://TV:port/notify_fixed {"id","message","icon","message
   - 같은 id로 다시 보내면 내용이 바뀜, visible:false면 지움.
   - expiration을 3분으로 걸어 Pi가 죽거나 끄면 TV에서 저절로 사라진다(낡은 온도가 남지 않게).
 권한: 다른 앱 위에 그리기 — adb shell appops set com.tabdeveloper.tvoverlay SYSTEM_ALERT_WINDOW allow
+대시보드 캐스트 중엔 숨김(사용자 12-26): tv_dash_wanted(tv_cast.py가 만듦)가 있고 TV 맨 앞 화면이 캐스트
+  (com.google.android.apps.mediashell)면 visible:false — 대시보드에 이미 온도가 크게 나옴. 유튜브 등으로 넘어가면 다시 보임.
+  adb는 tv_dash_wanted가 있을 때만 부른다(평소엔 매분 adb 안 함). adb가 안 되면 그냥 보인다.
 설정 파일 tv_overlay.json(gitignore): {"enabled": true, "host": "10.42.0.14", "port": 5001}
   끄기: enabled=false → 다음 실행에서 표시를 지움.
 실행: python3 dashboard/tv_overlay.py [--dry-run|--off]   테스트: cd dashboard && python3 -m unittest test_tv_overlay
@@ -20,6 +23,8 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 BASE = os.path.dirname(HERE)
 CFG = os.path.join(BASE, "tv_overlay.json")
 LATEST = os.path.join(BASE, "latest.json")
+WANT = os.path.join(BASE, "tv_dash_wanted")
+CAST_PKG = "com.google.android.apps.mediashell"
 DEFAULT = {"enabled": True, "host": "10.42.0.14", "port": 5001, "id": "cabin_temps", "stale_min": 15,
            "expiration": "3m", "background": "#99000000"}
 
@@ -50,6 +55,26 @@ def build_message(latest, now, rate, stale_min=15):
     return "1층 %s° (%s)  ·  다락 %s°" % (fmt(t("내부1층")), fmt_rate(rate), fmt(t("다락")))
 
 
+def hide_for_dashboard(wanted, pkg):
+    """(순수) 대시보드 캐스트가 맨 앞이면 True."""
+    return bool(wanted) and pkg == CAST_PKG
+
+
+def front_pkg(c):
+    """TV 맨 앞 앱 패키지 또는 None(adb 실패)."""
+    import subprocess
+    tv = "%s:%s" % (c["host"], c.get("adb_port", 5555))
+    try:
+        r = subprocess.run(["adb", "-s", tv, "shell", "dumpsys activity activities | grep -m1 mResumedActivity"],
+                           capture_output=True, text=True, timeout=8)
+    except Exception:
+        return None
+    for tok in (r.stdout or "").split():
+        if "/" in tok:
+            return tok.split("/", 1)[0]
+    return None
+
+
 def post(c, body):
     req = urllib.request.Request("http://%s:%s/notify_fixed" % (c["host"], c["port"]),
                                  data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
@@ -60,7 +85,9 @@ def post(c, body):
 
 def main(argv):
     c = cfg()
-    if "--off" in argv or not c.get("enabled", True):
+    wanted = os.path.exists(WANT)
+    hide = wanted and hide_for_dashboard(wanted, front_pkg(c))
+    if "--off" in argv or not c.get("enabled", True) or hide:
         body = {"id": c["id"], "visible": False}
     else:
         now = time.time()

@@ -342,6 +342,11 @@ function render(d) {
   setRadioInfo(ri, info);
   var now = d.now, h = d.heater || {}, st = d.state || {}, s = d.sensors || {};
   temp("floor", s["내부1층"], now); temp("attic", s["다락"], now); temp("out", s["바깥외부"] || s["바닥외부"], now);
+  // 1층 시간당 변화(최근 30분 직선, 12-26) — 아래 공기 줄에 넣으면 칸 밖으로 넘쳐 1층 칸 밑줄로 옮김
+  if (d.floor_rate !== null && d.floor_rate !== undefined && s["내부1층"]) {
+    var fs = $("floor").querySelector(".s");
+    fs.textContent += " · " + (d.floor_rate > 0 ? "+" : d.floor_rate < 0 ? "−" : "±") + f1(Math.abs(d.floor_rate)) + "°C/h";
+  }
 
   var q = d.qingping || {}, air = [];
   if (q.co2 !== undefined) {
@@ -357,8 +362,6 @@ function render(d) {
   if (sf && sa && sf.temp !== undefined && sa.temp !== undefined
       && now - (sf.time_ms || 0) / 1000 <= 600 && now - (sa.time_ms || 0) / 1000 <= 600)
     air.push('다락−1층 <b>' + f1(sa.temp - sf.temp) + '</b>°C');
-  if (d.floor_rate !== null && d.floor_rate !== undefined)   // 1층 시간당 변화(최근 30분 직선, 12-26)
-    air.push('1층 변화 <b>' + (d.floor_rate > 0 ? "+" : d.floor_rate < 0 ? "−" : "±") + f1(Math.abs(d.floor_rate)) + '</b>°C/h');
   $("air").innerHTML = air.map(function (a) { return '<span class="ai">' + a + '</span>'; }).join("");
 
   var mode = st.mode || h.mode;

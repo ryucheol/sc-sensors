@@ -24,5 +24,14 @@ class Msg(unittest.TestCase):
     def test_stale(self):
         self.assertIn("1층 --°", o.build_message(L(23.3, 24.3, -6.6, age=3600), N, 0.0))
 
+
+class Hide(unittest.TestCase):
+    def test_hide_only_when_dashboard_cast_in_front(self):
+        self.assertTrue(o.hide_for_dashboard(True, "com.google.android.apps.mediashell"))
+        self.assertFalse(o.hide_for_dashboard(True, "com.google.android.youtube.tv"))
+        self.assertFalse(o.hide_for_dashboard(False, "com.google.android.apps.mediashell"))
+        self.assertFalse(o.hide_for_dashboard(True, None))     # adb 실패 → 보임
+
+
 if __name__ == "__main__":
     unittest.main()
