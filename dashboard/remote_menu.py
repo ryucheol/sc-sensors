@@ -71,10 +71,11 @@ ONOFF_AUTO = [("auto", "자동"), ("on", "켜기"), ("off", "끄기")]
 KR = {"auto": "자동", "on": "켜", "off": "꺼"}
 
 ITEMS = [
-    {"id": "timer", "label": "타이머",                 # 사용자 11-29: 대시보드 보다가 일어나 설거지(맨 앞 = 확인 누르면 바로)
-     "options": _timer_options,
-     "current": lambda ctx: "run" if _timer_running(ctx) else None,
-     "cmd": lambda v, ctx: "타이머 끔" if v == "off" else (None if v == "run" else "타이머 %s 설거지" % v)},
+    {"id": "screen", "label": "TV 화면",            # 맨 앞(사용자 12-26: 타이머 대신) — 메뉴 열고 확인 = 바로 시계
+     "options": lambda ctx: [("clock", "시계"), ("clock_beta", "시계 베타"), ("dash", "난방 대시보드")],
+     "current": lambda ctx: "dash",                   # 이 메뉴는 대시보드에서만 열린다
+     "pick": "clock",                                 # 처음 골라 둘 값(지금 값과 달라서 확인 한 번에 적용)
+     "cmd": lambda v, ctx: {"dash": None, "clock": "시계", "clock_beta": "시계 베타"}.get(v)},
     {"id": "temp", "label": "목표 온도",
      "number": {"min": 15.0, "max": 27.0, "step": 0.5, "fmt": "%.1f°C", "start": 21.0},   # start = 지금 값 모를 때 첫 ▲▼
      "current": _temp_cur, "cmd": _temp_cmd},
@@ -102,10 +103,6 @@ ITEMS = [
      "options": _radio_vol_options,
      "current": lambda ctx: ("%d" % rg.user_db(ctx["radio"])) if ctx.get("radio") else "off",
      "cmd": lambda v, ctx: ("라디오 음량 %s" % v) if ctx.get("radio") and v != "off" else None},
-    {"id": "screen", "label": "TV 화면",
-     "options": lambda ctx: [("dash", "난방 대시보드"), ("clock", "시계"), ("clock_beta", "시계 베타")],
-     "current": lambda ctx: "dash",                   # 이 메뉴는 대시보드에서만 열린다
-     "cmd": lambda v, ctx: {"dash": None, "clock": "시계", "clock_beta": "시계 베타"}.get(v)},
 ]
 BY_ID = {it["id"]: it for it in ITEMS}
 
@@ -115,6 +112,8 @@ def describe(ctx):
     out = []
     for it in ITEMS:
         d = {"id": it["id"], "label": it["label"], "cur": it["current"](ctx)}
+        if "pick" in it:
+            d["pick"] = it["pick"]
         if "number" in it:
             d["number"] = dict(it["number"])
         else:

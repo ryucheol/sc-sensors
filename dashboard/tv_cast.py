@@ -19,8 +19,8 @@ import pychromecast
 from pychromecast.controllers.dashcast import DashCastController
 
 URL = os.environ.get("TV_DASH_URL", "http://10.42.0.1:8080/")
-PAGES = {"clock": ("시계", "https://clock-cdafab.gitlab.io/"),          # 사용자가 만든 시계(11-29)
-         "clock_beta": ("시계 베타", "https://clock-cdafab.gitlab.io/beta/")}
+PAGES = {"clock": ("시계", URL.rstrip("/") + "/clock/"),   # 사용자 시계(11-29)를 대시보드 서버가 중계(12-26: 확인 2초 → 대시보드, 날씨 위치 농막)
+         "clock_beta": ("시계 베타", URL.rstrip("/") + "/clock/beta/")}    # 베타도 같은 중계(12-26)
 NAME = os.environ.get("TV_CAST_NAME", "TCL").lower()
 
 

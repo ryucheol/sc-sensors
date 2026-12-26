@@ -13,6 +13,7 @@ TV 브라우저에서 http://10.42.0.1:8080 을 열면 히터·온도·예보를
                 동시에 3개까지, 라디오를 끄거나 방송을 바꾸면 2초 안에 끊는다.
 """
 import ipaddress, json, os, select, subprocess, sys, threading, time, urllib.request
+from urllib.parse import parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # ~/smart-cabin
@@ -363,6 +364,56 @@ def switched_since(t):
         return False
 
 
+_hd = None
+
+
+def _clock_mod():
+    """시계 중계(home_dash.py의 /clock/ 코드 재사용, 12-26): 농막에서도 시계 위에서 확인 2초 → 대시보드, 날씨 위치 = 농막.
+    home_dash는 import 할 때 HOME_LATLON·HOME_DASH_LAN을 읽으므로 그 전에 농막 값으로."""
+    global _hd
+    if _hd is None:
+        os.environ.setdefault("HOME_LATLON", "36.2712,126.7799")       # 동지집(시계 기본값은 대전 둔산동)
+        os.environ.setdefault("HOME_DASH_LAN", "10.42.0.0/24")
+        import home_dash as m
+        _hd = m
+    return _hd
+
+
+# 농막 시계: CH 짧게 = 뉴스 페이지(앱 그대로), CH 길게(0.7초) = 라디오 방송 앞/뒤(사용자 12-26).
+# 앱은 누르는 순간(keydown) 페이지를 넘기므로 CH는 먼저 다 받아 두고, 놓을 때 짧았으면 앱에 같은 키를 다시 보냄.
+# keyup을 놓쳐도 0.6초 동안 반복 입력이 없으면 놓은 것으로 봄(home_dash 확인 길게와 같은 방식).
+CLOCK_CH_JS = ("<script>(function(){var t=0,k='',done=false,rt=0,syn=false,tip=null;"
+    "function isCh(x){return x==='ChannelUp'||x==='ChannelDown'||x==='PageUp'||x==='PageDown'}"
+    "function show(s){if(!tip){tip=document.createElement('div');tip.style.cssText='position:fixed;left:50%;top:8%;"
+    "transform:translateX(-50%);z-index:2147483647;background:rgba(0,0,0,.85);color:#fff;font:700 3vw sans-serif;"
+    "padding:.5em 1.2em;border-radius:.6em';document.documentElement.appendChild(tip)}tip.textContent=s;tip.style.display='block';"
+    "clearTimeout(show.t);show.t=setTimeout(function(){tip.style.display='none'},2500)}"
+    "function step(up){show('방송 바꾸는 중…');var x=new XMLHttpRequest();x.open('GET','/api/radio/step?d='+(up?-1:1)+'&t='+Date.now());"
+    "x.timeout=5000;x.setRequestHeader('X-TV-Dash','1');x.onload=function(){try{var r=JSON.parse(x.responseText);"
+    "show((r.radio_icon||'📻')+' '+r.radio_num+'. '+r.radio_name)}catch(e){}};x.send()}"
+    "function rel(){clearTimeout(rt);if(t&&!done){syn=true;try{window.dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true}))}"
+    "catch(e){}syn=false}t=0}"
+    "window.addEventListener('keydown',function(e){if(syn||!isCh(e.key))return;e.stopImmediatePropagation();e.preventDefault();"
+    "var n=Date.now();if(!t){t=n;k=e.key;done=false}clearTimeout(rt);rt=setTimeout(rel,600);"
+    "if(!done&&n-t>=700){done=true;step(k==='ChannelUp'||k==='PageUp')}},true);"
+    "window.addEventListener('keyup',function(e){if(!isCh(e.key))return;e.stopImmediatePropagation();rel()},true)})()</script>")
+
+
+# 시계 화면 오른쪽 위 온도 상자(사용자 12-26: 시계에선 보여야) — TvOverlay는 캐스트 화면 위에 안 그려져서(12-26 12:00 시험)
+# 페이지 안에 직접. 1분마다 /api/status. 오래된 센서(15분)는 '--'.
+CLOCK_TEMP_JS = ("<script>(function(){if(!/CrKey/.test(navigator.userAgent))return;var b=null;"   # TV 캐스트에서만(휴대폰·PC는 안 보임)
+    "function f(v){return v===null||v===undefined?'--':Number(v).toFixed(1)}"
+    "function draw(d){if(!document.body)return;if(!b){b=document.createElement('div');b.style.cssText='position:fixed;top:1.2vw;right:1.4vw;"
+    "z-index:2147483640;background:rgba(0,0,0,.55);color:#fff;font:600 1.45vw sans-serif;padding:.35em .9em;border-radius:1em;"
+    "pointer-events:none;white-space:nowrap';document.body.appendChild(b)}"
+    "var s=d.sensors||{},now=Date.now();function g(n,k){var e=s[n]||{};return e.time_ms&&now-e.time_ms<900000?e[k]:null}"
+    "var h=g('내부1층','hum'),fi=d.floor_rate_info||{};"
+    "b.textContent='🌡 1층 '+f(g('내부1층','temp'))+'° '+(h===null?'--':Math.round(h))+'% ('+(fi.text||'--')+')  ·  다락 '+f(g('다락','temp'))+'°'}"
+    "function load(){var x=new XMLHttpRequest();x.open('GET','/api/status?vis=clock&t='+Date.now());x.timeout=15000;"
+    "x.onload=function(){if(x.status===200){try{draw(JSON.parse(x.responseText))}catch(e){}}};x.send()}"
+    "load();setInterval(load,60000)})()</script>")
+
+
 def same_origin(headers):
     """(순수) 바꾸는 요청이 대시보드 페이지에서 온 것인가(CSRF 막기, 11-29).
     전용 헤더 X-TV-Dash: 1 필수 — 다른 사이트의 페이지는 이 헤더를 붙이면 사전 확인(OPTIONS)이 필요한데 여기선 받지 않음.
@@ -483,6 +534,39 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, html, "text/html; charset=utf-8")
             except Exception as e:
                 return self._send(500, "tv.html: %s" % e, "text/plain; charset=utf-8")
+        if path.startswith("/clock-news"):            # 시계 뉴스 → 워커(GitLab Origin으로, home_dash와 같음)
+            return _clock_mod().Home._news(self, self.path[len("/clock-news"):] or "/")
+        if path in ("/clock/", "/clock/index.html", "/clock/beta/", "/clock/beta/index.html"):   # 시계·베타 첫 페이지:
+            m = _clock_mod()                             # home_dash 덧붙임에서 구석 영상(화면보호기 막기)만 뺌
+            try:                                         # — 농막 TV(Chrome 140 캐스트)는 그 영상 층 때문에 화면이 깜박임(12-24, 12-26)
+                body, ct = m.clock_get("/beta/index.html" if path.startswith("/clock/beta/") else "/index.html")
+            except Exception as e:
+                return self._send(502, "clock: %s" % e, "text/plain; charset=utf-8")
+            body = m.clock_page(body)
+            i = body.find(b"(function(){function kv(){")
+            j = body.find(b"(function(){if(!/CrKey/", i)
+            if i >= 0 and j > i:
+                body = body[:i] + body[j:]
+            body = body.replace(b"<head>", b"<head>" + (CLOCK_CH_JS + CLOCK_TEMP_JS).encode(), 1)
+            return self._send(200, body, ct)
+        if path == "/clock" or path.startswith("/clock/"):   # 시계 중계: 확인 0.7초 = 모드, 2초 = 대시보드
+            return _clock_mod().Home._clock(self, path[len("/clock"):] or "/")
+        if path == "/api/clockvis":
+            return self._send(200, "{}", "application/json")
+        if path == "/api/screen":                     # 시계에서 확인 2초 → 대시보드(페이지가 스스로 / 로 감)
+            if not same_origin(self.headers):
+                return self._send(403, "forbidden", "text/plain; charset=utf-8")
+            to = (parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "").get("to") or [""])[0]
+            if to not in ("dash", "clock", "clock_beta"):                # clock: 대시보드 메뉴 'TV 화면 → 시계'(페이지가 스스로 /clock/ 으로)
+                return self._send(404, "no", "text/plain; charset=utf-8")
+            try:                                      # tv_keep이 되살릴 화면도 같게(tv_cast.want와 같은 형식)
+                write_atomic(os.path.join(BASE, "tv_dash_wanted"),
+                             time.strftime("%Y-%m-%d %H:%M:%S\n") + {"clock": "--clock", "clock_beta": "--clock beta"}.get(to, "") + "\n")
+                os.remove(os.path.join(BASE, "tv_keep_paused"))
+            except OSError:
+                pass
+            nav = {"clock": "/clock/", "clock_beta": "/clock/beta/"}.get(to) or "/?v=%d" % time.time()
+            return self._send(200, json.dumps({"ok": True, "nav": nav}), "application/json")
         if path == "/keepawake.mp4":   # 화면보호기 막는 16x16 무음 영상(tv.html 구석에서 반복, 12-03)
             try:
                 with open(os.path.join(HERE, "keepawake.mp4"), "rb") as f:

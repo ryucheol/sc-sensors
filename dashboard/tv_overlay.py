@@ -60,9 +60,22 @@ def build_message(latest, now, info, stale_min=15):
     return "1층 %s° %s (%s)  ·  다락 %s°" % (fmt(t("내부1층")), hs, fmt_info(info, short=True), fmt(t("다락")))
 
 
-def hide_for_dashboard(wanted, pkg):
-    """(순수) 대시보드 캐스트가 맨 앞이면 True."""
-    return bool(wanted) and pkg == CAST_PKG
+def hide_for_dashboard(wanted, pkg, page=""):
+    """(순수) (온도 숨김, TvOverlay 시계 숨김). 캐스트가 맨 앞일 때:
+    대시보드·내 시계 모두 둘 다 숨김. 시계 화면의 온도는 페이지 안 상자로(tv_dash CLOCK_TEMP_JS) —
+    TvOverlay는 캐스트 화면 위에 그려지지 않음(12-26 12:00 시험)."""
+    if not (bool(wanted) and pkg == CAST_PKG):
+        return False, False
+    return True, True
+
+
+def wanted_page():
+    """tv_dash_wanted 둘째 줄(tv_cast.py: 시계면 '--clock …', 대시보드면 빈칸)."""
+    try:
+        lines = open(WANT, encoding="utf-8").read().splitlines()
+        return lines[1].strip() if len(lines) > 1 else ""
+    except OSError:
+        return ""
 
 
 def front_pkg(c):
@@ -101,7 +114,7 @@ def post(c, body, path="/notify_fixed"):
 def main(argv):
     c = cfg()
     wanted = os.path.exists(WANT)
-    hide = wanted and hide_for_dashboard(wanted, front_pkg(c))
+    hide, hide_clock = hide_for_dashboard(wanted, front_pkg(c), wanted_page()) if wanted else (False, False)
     if "--off" in argv or not c.get("enabled", True) or hide:
         body = {"id": c["id"], "visible": False}
     else:
@@ -111,13 +124,13 @@ def main(argv):
                 "messageColor": "#FFFFFF", "iconColor": "#FFB347", "borderColor": "#00000000",
                 "backgroundColor": c["background"], "shape": "rounded", "expiration": c["expiration"]}
     st = load(STATE, {}) or {}
-    cv = clock_change(hide, st, c)
+    cv = clock_change(hide_clock, st, c)
     if "--dry-run" in argv:
         print(json.dumps(body, ensure_ascii=False), "| 시계:", cv); return 0
     if cv is not None:
         try:
             post(c, {"clockOverlayVisibility": cv}, "/set/overlay")
-            st["clock_hidden"] = bool(hide)
+            st["clock_hidden"] = bool(hide_clock)
             json.dump(st, open(STATE, "w", encoding="utf-8"))
         except Exception as e:
             if "-v" in argv:

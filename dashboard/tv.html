@@ -763,7 +763,7 @@ load(); setInterval(load, 30000);
       try { M.items = JSON.parse(x.responseText).items || []; } catch (e) { return; }
       if (!M.items.length) return;
       M.pick = {};
-      M.items.forEach(function (it) { M.pick[it.id] = it.cur; });   // 모르면 null('?') — ▲▼를 눌러야 값이 생김
+      M.items.forEach(function (it) { M.pick[it.id] = it.pick !== undefined ? it.pick : it.cur; });   // pick: 처음 골라 둘 값(TV 화면 → 시계)   // 모르면 null('?') — ▲▼를 눌러야 값이 생김
       M.i = Math.min(M.i, M.items.length - 1); M.open = true; $m("menu").className = "on"; guardBack(); render(); arm();
     };
     x.send();
@@ -786,7 +786,15 @@ load(); setInterval(load, 30000);
     var it = M.items[M.i], v = M.pick[it.id];
     if (v === null || v === undefined) { show("▲▼로 값을 먼저 고르세요", true); arm(); return; }   // 지금 값을 모르는 항목: 확인 두 번으로 실행되지 않게
     if (v === it.cur) { close(); return; }
-    if (M.busy) return; M.busy = true;
+    if (M.busy) return;
+    if (it.id === "screen" && (v === "clock" || v === "clock_beta")) {           // 다시 캐스트(15초) 대신 페이지가 바로 /clock/ 으로(12-26)
+      close(); chToast("🕰 시계로 바꾸는 중…" + '<span class="sub">돌아오려면 확인 2초 길게</span>');
+      var y = new XMLHttpRequest(); y.open("GET", "/api/screen?to=" + v + "&t=" + Date.now()); y.timeout = 5000;
+      y.setRequestHeader("X-TV-Dash", "1");
+      y.onload = function () { try { var r = JSON.parse(y.responseText); if (r.nav) location.href = r.nav; } catch (e) {} };
+      y.send(); return;
+    }
+    M.busy = true;
     var x = new XMLHttpRequest();
     x.open("POST", "/api/menu/apply?id=" + encodeURIComponent(it.id) + "&v=" + encodeURIComponent(v)); x.timeout = 150000;
     x.setRequestHeader("X-TV-Dash", "1");

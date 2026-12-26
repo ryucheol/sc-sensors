@@ -20,6 +20,9 @@ class Menu(unittest.TestCase):
         self.assertEqual(d["radio"]["cur"], "venice")
         self.assertIsNone(d["light"]["cur"])
         self.assertIn({"v": "off", "t": "끄기"}, d["radio"]["options"])
+        items = rm.describe(CTX)
+        self.assertEqual(items[0]["id"], "screen"); self.assertEqual(items[0]["pick"], "clock")   # 맨 앞 TV 화면, 확인 = 시계
+        self.assertNotIn("timer", [x["id"] for x in items])
 
     def test_commands(self):
         self.assertEqual(rm.command("temp", "23.5", CTX), ("난방 23.5", None))
