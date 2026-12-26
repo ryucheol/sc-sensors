@@ -15,14 +15,15 @@ def L(f, a, out, age=60):
 
 class Msg(unittest.TestCase):
     def test_basic(self):
-        self.assertEqual(o.build_message(L(23.3, 24.3, -6.6), N, 0.4), "1층 23.3° (+0.4°C/h)  ·  다락 24.3°")
+        self.assertEqual(o.build_message(L(23.3, 24.3, -6.6), N, {"rate": 0.7, "minutes": 30, "full": True}),
+                         "1층 23.3° (↗ +0.7/h · +0.12/10분)  ·  다락 24.3°")
 
-    def test_falling_and_unknown_rate(self):
-        self.assertIn("(−1.2°C/h)", o.build_message(L(20.0, 22.0, -7.0), N, -1.2))
+    def test_calc_and_unknown(self):
+        self.assertIn("(계산 중 3분)", o.build_message(L(20.0, 22.0, -7.0), N, {"calc": True, "since_change": 3}))
         self.assertIn("(--)", o.build_message(L(20.0, 22.0, -7.0), N, None))
 
     def test_stale(self):
-        self.assertIn("1층 --°", o.build_message(L(23.3, 24.3, -6.6, age=3600), N, 0.0))
+        self.assertIn("1층 --°", o.build_message(L(23.3, 24.3, -6.6, age=3600), N, None))
 
 
 class Hide(unittest.TestCase):
@@ -31,6 +32,16 @@ class Hide(unittest.TestCase):
         self.assertFalse(o.hide_for_dashboard(True, "com.google.android.youtube.tv"))
         self.assertFalse(o.hide_for_dashboard(False, "com.google.android.apps.mediashell"))
         self.assertFalse(o.hide_for_dashboard(True, None))     # adb 실패 → 보임
+
+
+
+class Clock(unittest.TestCase):
+    def test_only_on_change(self):
+        c = dict(o.DEFAULT, clock_visibility=80)
+        self.assertEqual(o.clock_change(True, {}, c), 0)
+        self.assertEqual(o.clock_change(True, {"clock_hidden": True}, c), 0)     # 숨길 땐 매번
+        self.assertEqual(o.clock_change(False, {"clock_hidden": True}, c), 80)
+        self.assertIsNone(o.clock_change(False, {}, c))
 
 
 if __name__ == "__main__":

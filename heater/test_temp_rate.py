@@ -31,7 +31,7 @@ class Rate(unittest.TestCase):
         with tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False, encoding="utf-8") as f:
             f.write("ts,mode\n" + "\n".join(line(T0 + 60 * i, 23 - 0.01 * i) for i in range(40)) + "\n")
         try:
-            self.assertEqual(r.floor_rate(T0 + 60 * 39, path=f.name), -0.6)
+            self.assertEqual(r.floor_rate(T0 + 60 * 39, path=f.name, aux_path=f.name + ".none"), -0.6)
         finally:
             os.remove(f.name)
 
@@ -40,6 +40,36 @@ class Rate(unittest.TestCase):
         self.assertEqual(r.fmt_rate(-0.4), "−0.4°C/h")
         self.assertEqual(r.fmt_rate(0.01), "±0.0°C/h")
         self.assertEqual(r.fmt_rate(None), "--")
+
+
+
+class Reset(unittest.TestCase):
+    def rows(self, n, relay_from=None, slope=0.02):
+        return [(T0 + 60 * i, 1.0 if (relay_from is not None and i >= relay_from) else 0.0, 20 + slope * i) for i in range(n)]
+
+    def test_full_window_when_no_change(self):
+        i = r.rate_info(self.rows(40), [], T0 + 60 * 39)
+        self.assertTrue(i["full"]); self.assertEqual(i["minutes"], 30); self.assertAlmostEqual(i["rate"], 1.2, places=2)
+
+    def test_warmup_after_heater_on(self):
+        i = r.rate_info(self.rows(40, relay_from=35), [], T0 + 60 * 39)
+        self.assertTrue(i["calc"]); self.assertEqual(i["since_change"], 4)
+        self.assertEqual(r.fmt_info(i), "계산 중 4분")
+
+    def test_restart_from_change(self):
+        rows = [(T0 + 60 * k, 0.0 if k < 20 else 1.0, 20 - 0.05 * k if k < 20 else 19 + 0.04 * (k - 20)) for k in range(40)]
+        i = r.rate_info(rows, [], T0 + 60 * 39)
+        self.assertFalse(i["full"]); self.assertEqual(i["minutes"], 19); self.assertAlmostEqual(i["rate"], 2.4, places=2)
+
+    def test_aux_change_counts(self):
+        aux = [(T0 + 60 * k, 0.0 if k < 36 else 1.0) for k in range(40)]
+        self.assertTrue(r.rate_info(self.rows(40), aux, T0 + 60 * 39)["calc"])
+
+    def test_fmt_info(self):
+        self.assertEqual(r.fmt_info({"rate": 0.7, "minutes": 30, "full": True}), "↗ +0.7/h · +0.12/10분")
+        self.assertEqual(r.fmt_info({"rate": -4.6, "minutes": 14, "full": False}, short=True), "↘ −4.6/h · −0.77/10분")
+        self.assertEqual(r.fmt_info({"rate": 0.02, "minutes": 30, "full": True}), "→ ±0.0/h · ±0.00/10분")
+        self.assertEqual(r.fmt_info(None), "--")
 
 
 if __name__ == "__main__":

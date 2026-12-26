@@ -547,8 +547,8 @@ def heater_row(st, hs, backstop_h, now, fan=None, rate=None):
     ft = fan_text(fan, now)
     if ft:
         relay += " · " + ft
-    if rate is not None:                       # 1층 시간당 변화(사용자 12-26)
-        relay += " · 1층 %s" % rate_text(rate)
+    if rate is not None:                       # 1층 변화율(사용자 12-26) — 문자열이면 그대로(temp_rate.fmt_info)
+        relay += " · 1층 %s" % (rate if isinstance(rate, str) else rate_text(rate))
     return {"sensor": "히터", "temp": txt, "hum": relay, "volt": res, "time_ms": int(now * 1000)}
 
 
@@ -590,8 +590,8 @@ def _heater_row_now():
     try:                                   # 1층 시간당 변화(heater/temp_rate, thermal_log 최근 30분)
         import sys as _s
         _s.path.insert(0, os.path.join(d, "heater"))
-        from temp_rate import floor_rate
-        rate = floor_rate(path=os.path.join(d, "thermal_log.csv"))
+        from temp_rate import floor_rate_info, fmt_info
+        rate = fmt_info(floor_rate_info(path=os.path.join(d, "thermal_log.csv"), aux_path=os.path.join(d, "aux_log.csv")))
     except Exception:
         rate = None
     return heater_row(st, hs, bh, time.time(), fs, rate)

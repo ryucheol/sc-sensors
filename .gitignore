@@ -165,3 +165,4 @@ plug_watch_state.json
 plug_watch.log
 tv_adb_fix_ts
 tv_overlay.json
+tv_overlay_state.json

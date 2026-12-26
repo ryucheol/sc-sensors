@@ -9,24 +9,27 @@ TvOverlay REST: POST http://TV:port/notify_fixed {"id","message","icon","message
 권한: 다른 앱 위에 그리기 — adb shell appops set com.tabdeveloper.tvoverlay SYSTEM_ALERT_WINDOW allow
 대시보드 캐스트 중엔 숨김(사용자 12-26): tv_dash_wanted(tv_cast.py가 만듦)가 있고 TV 맨 앞 화면이 캐스트
   (com.google.android.apps.mediashell)면 visible:false — 대시보드에 이미 온도가 크게 나옴. 유튜브 등으로 넘어가면 다시 보임.
+  TvOverlay 자체 시계도 같이 숨긴다(POST /set/overlay clockOverlayVisibility 0, 벗어나면 clock_visibility로 되돌림).
+  시계 설정은 바뀔 때(숨김↔보임)만 보낸다 — 사용자가 앱에서 바꾼 값을 매분 덮어쓰지 않게(상태 tv_overlay_state.json).
   adb는 tv_dash_wanted가 있을 때만 부른다(평소엔 매분 adb 안 함). adb가 안 되면 그냥 보인다.
-설정 파일 tv_overlay.json(gitignore): {"enabled": true, "host": "10.42.0.14", "port": 5001}
+설정 파일 tv_overlay.json(gitignore): {"enabled": true, "host": "10.42.0.14", "port": 5001, "clock_visibility": 95}
   끄기: enabled=false → 다음 실행에서 표시를 지움.
 실행: python3 dashboard/tv_overlay.py [--dry-run|--off]   테스트: cd dashboard && python3 -m unittest test_tv_overlay
 """
 import os, sys, json, time, urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "heater"))
-from temp_rate import floor_rate, fmt_rate
+from temp_rate import floor_rate_info, fmt_info
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 BASE = os.path.dirname(HERE)
 CFG = os.path.join(BASE, "tv_overlay.json")
 LATEST = os.path.join(BASE, "latest.json")
 WANT = os.path.join(BASE, "tv_dash_wanted")
+STATE = os.path.join(BASE, "tv_overlay_state.json")
 CAST_PKG = "com.google.android.apps.mediashell"
 DEFAULT = {"enabled": True, "host": "10.42.0.14", "port": 5001, "id": "cabin_temps", "stale_min": 15,
-           "expiration": "3m", "background": "#99000000"}
+           "expiration": "3m", "background": "#99000000", "clock_visibility": 95}
 
 
 def load(p, d=None):
@@ -46,13 +49,13 @@ def fmt(t):
     return "--" if t is None else ("%.1f" % t).replace("-", "−")
 
 
-def build_message(latest, now, rate, stale_min=15):
-    """(순수) 오버레이 한 줄: 1층 온도(시간당 변화) · 다락 온도(사용자 12-26: 이 세 개만). 오래된 센서 값은 '--'."""
+def build_message(latest, now, info, stale_min=15):
+    """(순수) 오버레이 한 줄: 1층 온도(변화율 °C/h·°C/10분) · 다락 온도(사용자 12-26). 오래된 센서 값은 '--'."""
     def t(name):
         e = (latest or {}).get(name) or {}
         v, ms = e.get("temp"), e.get("time_ms")
         return v if (v is not None and ms and now - ms / 1000.0 <= stale_min * 60) else None
-    return "1층 %s° (%s)  ·  다락 %s°" % (fmt(t("내부1층")), fmt_rate(rate), fmt(t("다락")))
+    return "1층 %s° (%s)  ·  다락 %s°" % (fmt(t("내부1층")), fmt_info(info, short=True), fmt(t("다락")))
 
 
 def hide_for_dashboard(wanted, pkg):
@@ -75,8 +78,18 @@ def front_pkg(c):
     return None
 
 
-def post(c, body):
-    req = urllib.request.Request("http://%s:%s/notify_fixed" % (c["host"], c["port"]),
+def clock_change(hide, st, c):
+    """(순수) 시계 설정을 보낼 값(0~95) 또는 None(바뀐 것 없음).
+    숨길 땐 매번 0을 보낸다 — 사용자가 앱에서 시계를 다시 켜면 대시보드 위에 남던 것(12-26 09:45). 되돌리기는 바뀔 때 한 번만."""
+    if hide:
+        return 0
+    if not (st or {}).get("clock_hidden"):
+        return None
+    return 0 if hide else int(c.get("clock_visibility", 95))
+
+
+def post(c, body, path="/notify_fixed"):
+    req = urllib.request.Request("http://%s:%s%s" % (c["host"], c["port"], path),
                                  data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
                                  headers={"Content-Type": "application/json"}, method="POST")
     with urllib.request.urlopen(req, timeout=4) as r:
@@ -91,12 +104,22 @@ def main(argv):
         body = {"id": c["id"], "visible": False}
     else:
         now = time.time()
-        msg = build_message(load(LATEST, {}), now, floor_rate(now), c["stale_min"])
+        msg = build_message(load(LATEST, {}), now, floor_rate_info(now), c["stale_min"])
         body = {"id": c["id"], "visible": True, "message": msg, "icon": "mdi:thermometer",
                 "messageColor": "#FFFFFF", "iconColor": "#FFB347", "borderColor": "#00000000",
                 "backgroundColor": c["background"], "shape": "rounded", "expiration": c["expiration"]}
+    st = load(STATE, {}) or {}
+    cv = clock_change(hide, st, c)
     if "--dry-run" in argv:
-        print(json.dumps(body, ensure_ascii=False)); return 0
+        print(json.dumps(body, ensure_ascii=False), "| 시계:", cv); return 0
+    if cv is not None:
+        try:
+            post(c, {"clockOverlayVisibility": cv}, "/set/overlay")
+            st["clock_hidden"] = bool(hide)
+            json.dump(st, open(STATE, "w", encoding="utf-8"))
+        except Exception as e:
+            if "-v" in argv:
+                print("시계 설정 실패: %s" % e)
     try:
         post(c, body)
     except Exception as e:      # TV 꺼짐·앱 없음 — 조용히 넘어감(매분 재시도)

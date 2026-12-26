@@ -372,6 +372,20 @@ def _floor_rate(now_ts):
         return None
 
 
+def _floor_rate_info(now_ts):
+    """변화율 상세(히터 상태 변화 뒤 재계산, 계산 중 여부·구간 분) + 표시 문구 — 실패하면 None."""
+    try:
+        import sys as _s
+        _s.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "heater"))
+        from temp_rate import floor_rate_info, fmt_info
+        i = floor_rate_info(now_ts)
+        if i is not None:
+            i["text"] = fmt_info(i)
+        return i
+    except Exception:
+        return None
+
+
 def status():
     now_ts = time.time()
     hs = jload("heater_status.json", {}) or {}
@@ -390,6 +404,7 @@ def status():
         "fan": jload("fan_status.json", {}) or {},
         "aux": jload("aux_status.json", {}) or {},
         "floor_rate": _floor_rate(now_ts),
+        "floor_rate_info": _floor_rate_info(now_ts),
         "forecast": {"hourly": hourly, "daily": fc.get("daily") or {}, "base": fc.get("base")},
         "series": series(now_ts),
         "timer": timer_info(now_ts),

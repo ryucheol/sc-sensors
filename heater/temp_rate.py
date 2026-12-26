@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""1층 시간당 온도 변화율(사용자 12-26) — TV 오버레이·TV 대시보드·시트 '농막_현재' 히터 행이 함께 쓴다.
+"""1층 온도 변화율(사용자 12-26) — TV 오버레이·TV 대시보드·시트 '농막_현재' 히터 행이 함께 쓴다.
 
-thermal_log.csv(heater_control 1분 기록) 끝의 최근 window_min(30)분 1층 온도(t1)를 최소제곱 직선으로 맞춰 °C/h.
-센서가 0.1°C 단위이고 선풍기 켜고 끔에 따라 몇 분씩 흔들리므로 끝 두 점 차이 대신 직선 기울기를 쓴다.
-점이 min_points(10)개 미만이거나 마지막 기록이 max_age_min(5)분보다 오래되면 None.
+thermal_log.csv(heater_control 1분 기록)의 1층 온도(t1)를 최소제곱 직선으로 맞춰 °C/h.
+계산 구간(사용자 12-26): 메인 히터(thermal_log relay)나 보조 히터(aux_log.csv on)가 켜지거나 꺼지면 그 시각부터
+다시 잰다. 변화가 없으면 최근 window_min(30)분. 상태가 바뀐 뒤 warmup_min(8)분 동안은 '계산 중' — 히터를 켜도
+1층 센서가 반응하기까지 6~9분(11월 실측)이고 0.1°C 단위라 그 전 값은 0 근처이거나 거꾸로 나옴.
+표시는 °C/h와 °C/10분(소수 2자리)을 함께(사용자 12-26).
+점이 부족하거나 마지막 기록이 max_age_min(5)분보다 오래되면 None.
 """
 import os, time, datetime
 
 BASE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 LOG = os.path.join(BASE, "thermal_log.csv")
+AUX = os.path.join(BASE, "aux_log.csv")
 
 
 def slope_per_h(points):
@@ -26,49 +30,116 @@ def slope_per_h(points):
     return sxy / sxx * 3600.0
 
 
-def parse_tail(lines, now, window_min=30, max_age_min=5, col=5):
-    """(순수) CSV 줄들 → 최근 window_min분의 [(초, t1)]. 마지막 점이 너무 오래되면 []."""
-    pts = []
+def _ts(s):
+    return time.mktime(datetime.datetime.strptime(s, "%Y-%m-%d %H:%M:%S").timetuple())
+
+
+def parse_rows(lines, cols):
+    """(순수) CSV 줄 → [(초, col값들…)]. 숫자로 못 읽는 줄은 건너뜀."""
+    out = []
     for ln in lines:
         f = ln.strip().split(",")
-        if len(f) <= col or not f[0][:4].isdigit():
+        if len(f) <= max(cols) or not f[0][:4].isdigit():
             continue
         try:
-            ts = time.mktime(datetime.datetime.strptime(f[0], "%Y-%m-%d %H:%M:%S").timetuple())
-            pts.append((ts, float(f[col])))
+            out.append((_ts(f[0]),) + tuple(float(f[c]) for c in cols))
         except ValueError:
             continue
+    return out
+
+
+def parse_tail(lines, now, window_min=30, max_age_min=5, col=5):
+    """(순수, 옛 호환) CSV 줄들 → 최근 window_min분의 [(초, t1)]. 마지막 점이 너무 오래되면 []."""
+    pts = [(r[0], r[1]) for r in parse_rows(lines, (col,))]
     if not pts or now - pts[-1][0] > max_age_min * 60:
         return []
     return [p for p in pts if p[0] >= now - window_min * 60]
 
 
-def floor_rate(now=None, window_min=30, min_points=10, path=LOG):
-    """1층 °C/h (소수 1자리) 또는 None."""
-    now = time.time() if now is None else now
-    try:
-        with open(path, "rb") as fh:
-            fh.seek(0, 2)
-            size = fh.tell()
-            fh.seek(max(0, size - 120 * (window_min + 15)))
-            lines = fh.read().decode("utf-8", "replace").splitlines()[1:]
-    except OSError:
+def last_change(series):
+    """(순수) [(초, 상태)] → 마지막으로 상태가 바뀐 시각(바뀐 뒤 첫 점) 또는 None."""
+    t = None
+    for i in range(1, len(series)):
+        if bool(series[i][1]) != bool(series[i - 1][1]):
+            t = series[i][0]
+    return t
+
+
+def rate_info(rows, aux_rows, now, window_min=30, warmup_min=8, max_age_min=5, min_points=6):
+    """(순수) rows=[(초, relay, t1)], aux_rows=[(초, on)] → dict 또는 None.
+    {"rate": °C/h|None, "minutes": 계산 구간(분), "full": 30분 전체인지, "since_change": 변화 뒤 분|None, "calc": 계산 중}"""
+    if not rows or now - rows[-1][0] > max_age_min * 60:
         return None
-    pts = parse_tail(lines, now, window_min)
+    lo = now - window_min * 60
+    recent = [r for r in rows if r[0] >= lo - 120]
+    ch = [c for c in (last_change([(r[0], r[1]) for r in recent]),
+                      last_change([a for a in aux_rows if a[0] >= lo - 120])) if c is not None and c > lo]
+    start = max(ch) if ch else lo
+    since = (now - start) / 60.0 if ch else None
+    if since is not None and since < warmup_min:
+        return {"rate": None, "minutes": round(since), "full": False, "since_change": round(since), "calc": True}
+    pts = [(r[0], r[2]) for r in rows if r[0] >= start]
     if len(pts) < min_points:
         return None
     s = slope_per_h(pts)
-    return None if s is None else round(s, 1)
+    if s is None:
+        return None
+    mins = (now - start) / 60.0
+    return {"rate": round(s, 4), "minutes": int(round(mins)), "full": not ch, "since_change": None if not ch else round(since),
+            "calc": False}
+
+
+def _tail(path, nbytes):
+    with open(path, "rb") as fh:
+        fh.seek(0, 2)
+        size = fh.tell()
+        fh.seek(max(0, size - nbytes))
+        return fh.read().decode("utf-8", "replace").splitlines()[1:]
+
+
+def floor_rate_info(now=None, window_min=30, path=LOG, aux_path=AUX):
+    now = time.time() if now is None else now
+    try:
+        rows = parse_rows(_tail(path, 120 * (window_min + 15)), (2, 5))
+    except OSError:
+        return None
+    try:
+        aux = parse_rows(_tail(aux_path, 40 * (window_min + 15)), (1,))
+    except OSError:
+        aux = []
+    return rate_info(rows, aux, now, window_min)
+
+
+def floor_rate(now=None, window_min=30, path=LOG, aux_path=AUX):
+    """1층 °C/h(소수 1자리) 또는 None(계산 중 포함) — 도달 예상 등 숫자가 필요한 곳."""
+    i = floor_rate_info(now, window_min, path, aux_path)
+    return None if not i or i.get("rate") is None else round(i["rate"], 1)
+
+
+def _sgn(v, fmt):
+    if abs(v) < 0.5 * 10 ** -int(fmt[-2]):
+        return "±" + (fmt % 0)
+    return ("+" if v > 0 else "−") + (fmt % abs(v))
 
 
 def fmt_rate(r):
-    """(순수) +1.2°C/h / −0.4°C/h / '--'."""
+    """(순수) °C/h 한 단위 — +1.2°C/h / −0.4°C/h / '--'."""
     if r is None:
         return "--"
-    if abs(r) < 0.05:
-        return "±0.0°C/h"
-    return ("+%.1f" % r if r > 0 else "−%.1f" % abs(r)) + "°C/h"
+    return _sgn(r, "%.1f") + "°C/h"
+
+
+def fmt_info(i, short=False):
+    """(순수) '↗ +0.7/h · +0.12/10분' / '계산 중 3분' / '--'(사용자 12-26: °C 빼고, 계산 구간 '(N분)'은 '/10분'과 헷갈려 뺌).
+    short는 옛 호출 호환용(같은 결과)."""
+    if not i:
+        return "--"
+    if i.get("calc"):
+        return "계산 중 %d분" % i.get("since_change", 0)
+    r = i["rate"]
+    arw = "↗" if r >= 0.1 else ("↘" if r <= -0.1 else "→")
+    return "%s %s/h · %s/10분" % (arw, _sgn(r, "%.1f"), _sgn(r / 6.0, "%.2f"))
 
 
 if __name__ == "__main__":
-    print(fmt_rate(floor_rate()))
+    print(fmt_info(floor_rate_info()))

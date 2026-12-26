@@ -29,11 +29,16 @@
   #sched .empty { color: var(--dim); font-size: 1.4vw; }
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 1vw; padding: 1.2vw 1.6vw; min-width: 0; }
   .lbl { color: var(--dim); font-size: 1.25vw; }
+  .ptitle { color: var(--dim); font-size: 1.25vw; letter-spacing: .02em; }   /* 칸 제목: 줄임(zoom) 밖에 두어 세 칸 크기 같게 */
   header { grid-column: 1 / 3; display: flex; align-items: baseline; justify-content: space-between; }
   #clock { font-size: 4.2vw; font-weight: 700; letter-spacing: .05em; font-variant-numeric: tabular-nums; }
   #date { font-size: 1.6vw; color: var(--dim); margin-left: 1.2vw; }
-  #upd { font-size: 1.2vw; color: var(--dim); text-align: right; }
+  #upd { font-size: 1.2vw; color: var(--dim); text-align: right; white-space: nowrap; }
   #upd.stale { color: var(--warn); }
+  /* 리모컨 안내(12-26): 머리줄 오른쪽 한 줄 — 평소엔 안내, 제어가 10분 넘게 멈추면 그 자리에 경고 */
+  #upd .k { display: inline-block; padding: 0 .4vw; margin: 0 .25vw 0 .9vw; border: 1px solid #3a4250; border-radius: .35vw;
+            color: #c9d1d9; font-size: 1.05vw; line-height: 1.5; }
+  #upd .k:first-child { margin-left: 0; }
   #radioInfo { font-size: 1.5vw; color: #c9b6ff; white-space: nowrap; overflow: hidden; max-width: 55%; flex: 1; margin: 0 2vw; }
   #radioInfo .mq { display: inline-block; will-change: transform; }
   /* 리모컨 메뉴 */
@@ -69,9 +74,11 @@
   /* 온도 */
   #temps { display: block; }
   .t { text-align: left; }
-  .t .v { font-size: 6vw; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .t .v { font-size: 5.6vw; font-weight: 700; line-height: 1.05; font-variant-numeric: tabular-nums; }
   .t .v small { font-size: 2.4vw; font-weight: 400; color: var(--dim); }
   .t .s { font-size: 1.35vw; color: var(--dim); margin-top: .2vw; }
+  .t .s .rt { font-weight: 700; white-space: nowrap; }
+  .t .s .rt small { font-size: .72em; font-weight: 400; opacity: .85; margin-left: .1em; }
   .t.stale .v { color: var(--dim); }
   #floor .v { color: var(--floor); } #attic .v { color: var(--attic); } #out .v { color: var(--out); }
   #air { grid-column: 1 / 4; display: flex; gap: 2.5vw; font-size: 1.6vw; color: var(--dim); border-top: 1px solid var(--line); padding-top: .8vw; }
@@ -116,7 +123,8 @@
     html, body { overflow: auto; height: auto; }
     #wrap { position: static; display: flex; flex-direction: column; gap: 3vw; padding: 3vw; transform: none !important; }
     .panel { border-radius: 3vw; padding: 3.5vw 4vw; }
-    .lbl { font-size: 3.4vw; }
+    .lbl, .ptitle { font-size: 3.4vw; }
+    #upd .k { font-size: 2.6vw; }
     header { flex-wrap: wrap; align-items: baseline; row-gap: 1vw; }
     #clock { font-size: 12vw; } #date { font-size: 4vw; margin-left: 3vw; }
     #timerTag { font-size: 4.4vw; margin-left: 3vw; }
@@ -158,7 +166,6 @@
   </section>
 
   <section class="panel" id="heater">
-    <div class="lbl">난방</div>
     <div id="modeRow"><div id="lamp"></div><div><div id="mode">--</div><div id="target"></div></div></div>
     <div id="heatTxt"></div>
     <div class="row" id="rowA"></div>
@@ -171,19 +178,20 @@
       <span><i style="background:var(--floor)"></i>1층</span>
       <span><i style="background:var(--attic)"></i>다락</span>
       <span><i style="background:var(--out)"></i>바깥</span>
-      <span><i style="background:var(--heat);opacity:.35;height:1vw"></i>히터 켜짐</span>
+      <span><i style="background:var(--floor);opacity:.25;height:1vw"></i>목표</span>
+      <span><i style="background:var(--heat);height:.6vw"></i>히터 켜짐</span>
       <span style="margin-left:auto">지난 24시간</span>
     </div>
     <div id="chartBox"><canvas id="chart"></canvas></div>
   </section>
 
   <section class="panel" id="schedP">
-    <div class="lbl">📅 일정 (24시간)</div>
+    <div class="ptitle">일정 · 24시간</div>
     <div id="sched"><div class="empty">불러오는 중…</div></div>
   </section>
 
   <section class="panel" id="fcP">
-    <div class="lbl" id="fcLbl">예보 (부여 내산)</div>
+    <div class="ptitle" id="fcLbl">예보 · 부여 내산</div>
     <div id="fc"></div>
     <div id="daily"></div>
   </section>
@@ -343,9 +351,15 @@ function render(d) {
   var now = d.now, h = d.heater || {}, st = d.state || {}, s = d.sensors || {};
   temp("floor", s["내부1층"], now); temp("attic", s["다락"], now); temp("out", s["바깥외부"] || s["바닥외부"], now);
   // 1층 시간당 변화(최근 30분 직선, 12-26) — 아래 공기 줄에 넣으면 칸 밖으로 넘쳐 1층 칸 밑줄로 옮김
-  if (d.floor_rate !== null && d.floor_rate !== undefined && s["내부1층"]) {
-    var fs = $("floor").querySelector(".s");
-    fs.textContent += " · " + (d.floor_rate > 0 ? "+" : d.floor_rate < 0 ? "−" : "±") + f1(Math.abs(d.floor_rate)) + "°C/h";
+  // 변화율: 히터(메인·보조) 상태가 바뀌면 그때부터 다시 잼, 처음 8분은 '계산 중'. °C/h · °C/10분 함께(12-26)
+  var fi = d.floor_rate_info;
+  if (fi && fi.text && s["내부1층"]) {
+    var fs = $("floor").querySelector(".s"), fr = fi.rate;
+    var rc = fi.calc || fr === null ? "var(--dim)" : fr >= 0.1 ? "var(--heat)" : (fr <= -1.0 && fi.full) ? "var(--bad)" : fr <= -0.1 ? "#9fb7d8" : "var(--dim)";   // 히터 상태 변화 없이(30분 전체) 시간당 1°C 넘게 식을 때만 빨강 — 히터가 막 꺼진 뒤 하락은 정상
+    var sg = function (v, n) { return (Math.abs(v) < 0.5 * Math.pow(10, -n) ? "±" : v > 0 ? "+" : "−") + Math.abs(v).toFixed(n); };
+    var rtx = fi.calc || fr === null ? esc(fi.text)                      // '계산 중 N분'
+            : (fr >= 0.1 ? "↗ " : fr <= -0.1 ? "↘ " : "→ ") + sg(fr, 1) + "<small>/h</small> · " + sg(fr / 6, 2) + "<small>/10분</small>";
+    fs.innerHTML = esc(fs.textContent) + '<br><span class="rt" style="color:' + rc + '">' + rtx + "</span>";
   }
 
   var q = d.qingping || {}, air = [];
@@ -353,7 +367,6 @@ function render(d) {
     var qa = now - (q.ts || 0);
     var co2c = q.co2 >= 1500 ? "var(--bad)" : q.co2 >= 1000 ? "var(--warn)" : "var(--fg)";
     air.push('CO₂ <b style="color:' + co2c + '">' + q.co2 + '</b> ppm');
-    air.push('테이블 <b>' + f1(q.temp) + '</b>°C · ' + Math.round(q.hum) + '%');
     if (qa > 1800) air.push('(칭핑 ' + ago(qa) + ')');
   }
   // 다락−1층: 지금 두 센서 값의 차(12-26 수정). h.delta_attic_floor는 센서 이중화용 학습값(60분 평활)이라
@@ -366,8 +379,9 @@ function render(d) {
 
   var mode = st.mode || h.mode;
   $("mode").textContent = MODE[mode] || mode || "--";
-  $("target").textContent = (st.on !== undefined && st.on !== null ? f1(st.on) + "~" + f1(st.off) + "°C" : "") +
-    (st.source ? " · " + (SRC[st.source] || st.source) : "") + (st.since ? " · " + hm(st.since) + "부터" : "");
+  function tg(v) { return String(Math.round(v * 10) / 10); }          // 24.0 → 24
+  $("target").textContent = (st.on !== undefined && st.on !== null ? "목표 " + tg(st.on) + "~" + tg(st.off) + "°C" : "") +
+    (st.source && st.source !== "cmd" ? " · " + (SRC[st.source] || st.source) : "") + (st.since ? " · " + hm(st.since) + "부터" : "");
   var on = !!h.relay;
   $("lamp").classList.toggle("on", on);
   $("heatTxt").innerHTML = on ? '<b style="color:var(--heat)">가동 중</b> ' + Math.round(h.watt || 0) + " W" + (h.stage ? " (" + h.stage + "단)" : "")
@@ -375,9 +389,15 @@ function render(d) {
   var aux = d.aux || {}, fan = d.fan || {};
   $("rowA").innerHTML = '<span class="chip' + (aux.on ? " on" : "") + '">보조 히터 ' + (aux.on ? "켜짐 " + Math.round(aux.watt || 0) + "W" : "꺼짐") + '</span>' +
                         '<span class="chip' + (fan.on && !fan.idle ? " on" : "") + '">선풍기 ' + (fan.on ? (fan.idle ? "버튼 꺼짐" : "켜짐") : "꺼짐") + '</span>';
-  $("rowB").innerHTML = '<span>오늘 <b>' + f1(h.today_kwh) + '</b> kWh' + (h.t_mass !== null && h.t_mass !== undefined ? ' · 벽·가구 <b>' + f1(h.t_mass) + '</b>°C' : "") + '</span>';
+  var won = (h.today_kwh !== null && h.today_kwh !== undefined) ? " ≈" + (Math.round(h.today_kwh * 90 / 10) * 10).toLocaleString("ko-KR") + "원" : "";   // 농사용(을) ≈90원/kWh(세금·기금 포함)
+  $("rowB").innerHTML = '<span>오늘 <b>' + f1(h.today_kwh) + '</b> kWh' + won + (h.t_mass !== null && h.t_mass !== undefined ? ' · 벽·가구 <b>' + f1(h.t_mass) + '</b>°C' : "") + '</span>';
 
   var note = [];
+  // 목표 도달 예상(12-26): 히터 가동 중 + 1층 제어 + 오르는 중이면 (끄는 온도 − 지금) ÷ 시간당 변화
+  if (on && h.ctl_sensor === "내부1층" && d.floor_rate >= 0.2 && st.off && h.t_ctl !== null && h.t_ctl !== undefined && h.t_ctl < st.off) {
+    var eta = (st.off - h.t_ctl) / d.floor_rate * 60;
+    if (eta <= 360) note.push(tg(st.off) + "°C까지 약 " + (eta < 60 ? Math.max(5, Math.round(eta / 5) * 5) + "분" : (Math.round(eta / 30) / 2) + "시간"));
+  }
   if (h.arrival && h.arrival.ts) {
     var a = h.arrival;
     note.push("도착 예약 " + hm(a.ts) + " · " + f1(a.target) + "°C" + (h.arrival_start_est || h.arrival_start_pred ? " · 예열 " + hm(h.arrival_start_est || h.arrival_start_pred) + " 시작 예정" : ""));
@@ -387,8 +407,14 @@ function render(d) {
   $("note").textContent = note.join("  ·  ");
 
   var up = h.updated ? Date.parse(h.updated.replace(" ", "T")) / 1000 : 0;
-  var stale = !up || now - up > 300;
-  $("upd").textContent = (stale ? "⚠ 제어 상태 " + (up ? ago(now - up) : "없음") : "제어 갱신 " + (h.updated || "").slice(11, 16)) + " · 30초마다 새로고침";
+  var stale = !up || now - up > 600;                       // 10분 넘게 멈췄을 때만 경고, 평소엔 리모컨 안내(12-26)
+  if (stale) $("upd").textContent = "⚠ 제어 상태 " + (up ? ago(now - up) + " 멈춤" : "없음");
+  else {
+    var K = function (k, t) { return '<span class="k">' + k + "</span>" + t; };
+    var okShort = okAction === "clock" ? "시계" : "메뉴·시계";
+    $("upd").innerHTML = (d.radio ? K("◀▶", "방송") + K("▲▼", "음량") + K("⏎ 길게", "라디오 끔")
+                                  : K("⏎ 길게", "라디오")) + K("⏎", okShort);
+  }
   $("upd").classList.toggle("stale", stale);
 
   var fc = (d.forecast || {}).hourly || [], html = "";
@@ -406,7 +432,7 @@ function render(d) {
   });
   $("daily").innerHTML = dh;
   renderSched(d.calendar, now);
-  drawChart(d.series || [], now);
+  drawChart(d.series || [], now, st);
   fitPanels();
   setTimeout(beacon, 1500);
 }
@@ -444,13 +470,15 @@ function fitPanels() {
     if (!inner) {
       inner = document.createElement("div"); inner.className = "fit";
       if (id === "temps") inner.style.cssText = "display:grid;grid-template-columns:repeat(3,1fr);gap:1vw;align-content:start";
-      if (id === "fcP") inner.style.cssText = "display:flex;flex-direction:column;justify-content:space-between;height:100%";
-      while (p.firstChild) inner.appendChild(p.firstChild);
+      if (id === "fcP") inner.style.cssText = "display:flex;flex-direction:column;justify-content:space-between;flex:1;min-height:0";
+      var kids = Array.prototype.slice.call(p.childNodes);
+      kids.forEach(function (n) { if (!(n.classList && n.classList.contains("ptitle"))) inner.appendChild(n); });   // 칸 제목은 밖에(크기 통일)
       p.appendChild(inner);
     }
     inner.style.zoom = 1;
     if (PORTRAIT.matches) return;                // 휴대폰 세로: 칸이 내용만큼 늘어나고 스크롤 → 줄이지 않음
-    var cs = getComputedStyle(p), avail = p.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    var ttl = p.querySelector(":scope > .ptitle");
+    var cs = getComputedStyle(p), avail = p.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - (ttl ? ttl.offsetHeight : 0);
     var need = inner.scrollHeight;
     if (need > avail + 1) inner.style.zoom = Math.max(0.6, avail / need);
   });
@@ -469,7 +497,7 @@ function beacon() {
   var x = new XMLHttpRequest(); x.open("GET", "/api/beacon?" + encodeURIComponent(JSON.stringify(info))); x.send();
 }
 
-function drawChart(rows, now) {
+function drawChart(rows, now, st) {
   var c = $("chart"), dpr = window.devicePixelRatio || 1;
   var W = c.clientWidth, H = c.clientHeight; if (W < 10 || H < 10) return;
   c.width = W * dpr; c.height = H * dpr;
@@ -484,11 +512,18 @@ function drawChart(rows, now) {
   function Y(v) { return T + (hi - v) / (hi - lo) * ph; }
   var cs = getComputedStyle(document.documentElement);
   function col(n) { return cs.getPropertyValue(n).trim(); }
-  // 히터 켜짐 띠
-  g.fillStyle = col("--heat"); g.globalAlpha = 0.18;
+  // 목표 온도 띠(지금 모드의 켜기~끄기, 12-26) — 얼마나 벗어났는지 한눈에
+  if (st && st.on !== undefined && st.on !== null && st.off !== undefined && st.on >= lo && st.off <= hi) {
+    g.fillStyle = col("--floor"); g.globalAlpha = 0.22;
+    var yb = Y(st.on), yt = Y(st.off); g.fillRect(L, yt, pw, Math.max(2, yb - yt));
+    g.globalAlpha = 1;
+  }
+  // 히터 켜짐: 그래프 밑에 얇은 막대(예전 전체 높이 띠는 계속 켜진 밤에 그래프를 덮었음, 12-26)
+  var hb = Math.max(4, fs * 0.35);
+  g.fillStyle = col("--heat"); g.globalAlpha = 0.85;
   for (var i = 0; i < rows.length; i++) if (rows[i][4]) {
     var x1 = X(rows[i][0]), x2 = i + 1 < rows.length ? X(rows[i + 1][0]) : X(now);
-    g.fillRect(x1, T, Math.max(1, x2 - x1), ph);
+    g.fillRect(x1, T + ph - hb, Math.max(1, x2 - x1), hb);
   }
   g.globalAlpha = 1;
   // 격자
@@ -601,7 +636,7 @@ function load() {
 var shifts = [[0, 0], [4, 3], [-3, 4], [3, -4], [-4, -3]], si = 0;
 setInterval(function () { si = (si + 1) % shifts.length; $("wrap").style.transform = "translate(" + shifts[si][0] + "px," + shifts[si][1] + "px)"; }, 600000);
 setTimeout(function () { location.reload(); }, 6 * 3600 * 1000);
-window.addEventListener("resize", function () { if (last) { drawChart(last.series || [], last.now); fitPanels(); } });
+window.addEventListener("resize", function () { if (last) { drawChart(last.series || [], last.now, last.state); fitPanels(); } });
 tick(); setInterval(tick, 1000);
 load(); setInterval(load, 30000);
 </script>
