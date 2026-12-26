@@ -38,13 +38,9 @@ class Menu(unittest.TestCase):
         self.assertIsNone(rm.command("radio_vol", "off", {"radio": None, "now": 0})[0])   # 라디오 꺼짐
         self.assertIsNone(rm.command("radio_vol", "20", ctx)[0])                          # 목록 밖
 
-    def test_timer_item(self):
-        self.assertEqual(rm.command("timer", "20", {"now": 0})[0], "타이머 20 설거지")
-        self.assertEqual(rm.command("timer", "off", {"now": 0})[0], "타이머 끔")
-        ctx = {"now": 100, "timer": {"due": 400, "what": "설거지"}}
-        d = [i for i in rm.describe(ctx) if i["id"] == "timer"][0]
-        self.assertEqual(d["cur"], "run"); self.assertIn("5분 00초 남음", d["options"][0]["t"])
-        self.assertIsNone(rm.command("timer", "run", ctx)[0])                              # 그대로 = 실행 없음
+    def test_timer_item_removed(self):                     # 12-26 메뉴에서 타이머 뺌(사용자) → 'TV 화면'이 그 자리
+        self.assertIsNone(rm.command("timer", "20", {"now": 0})[0])
+        self.assertFalse([i for i in rm.describe({"now": 0}) if i["id"] == "timer"])
 
 
 class RadioHere(unittest.TestCase):

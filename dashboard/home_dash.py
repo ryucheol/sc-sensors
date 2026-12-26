@@ -45,12 +45,21 @@ def _clock_fetch(sub):
 def clock_get(sub):
     """GitLab 시계 파일(캐시). GitLab이 파일마다 1~5초 걸려서(12-03) TV가 새로 읽을 때마다 기다리지 않게.
     index.html 이 오래됐으면 옛것을 바로 주고 뒤에서 새로 받음. 처음 받는 index는 그 안의 assets 도 미리 받아 둠."""
+    if sub.endswith("/version.json"):              # 앱이 새 버전 확인용으로 주기적으로 읽음 → 늘 새로(12-26: 옛 1.14.49가 영구 캐시돼
+        try:                                       # 1.14.52 페이지가 '새 버전'으로 보고 다시 읽기 반복 → 두 버전이 번갈아 깜박임)
+            v = _clock_fetch(sub)
+            return v[1], v[2]
+        except Exception:
+            pass
     with _clk_lock:
         v = _clk.get(sub)
     if v and (sub.startswith("/assets/") or time.time() - v[0] < CLOCK_PAGE_S):
         return v[1], v[2]
-    if v:                                          # 오래된 index: 그대로 주고 새로 받기
-        threading.Thread(target=_clock_warm, daemon=True).start()
+    if v:                                          # 오래된 index: 그대로 주고 새로 받기(index 아닌 파일은 그 파일만)
+        if sub == "/index.html":
+            threading.Thread(target=_clock_warm, daemon=True).start()
+        else:
+            threading.Thread(target=_clock_fetch, args=(sub,), daemon=True).start()
         return v[1], v[2]
     v = _clock_fetch(sub)
     if sub == "/index.html":
@@ -103,24 +112,38 @@ CLOCK_PROBE = ("<script>(function(){try{var P={coords:{latitude:%s,longitude:%s,
                "getCurrentPosition:function(ok){setTimeout(function(){P.timestamp=Date.now();ok(P)},0)},"
                "watchPosition:function(ok){setTimeout(function(){ok(P)},0);return 1},clearWatch:function(){}}})}catch(x){}})();"
                "(function(){var M=['night','day','red'],t=0,lv=0,rt=0,tip=null;" % (HOME_LAT, HOME_LON) +
-               # lv: 0 짧게(앱에 그대로) · 1 = 0.7초(놓으면 모드) · 2 = 2초(놓으면 대시보드). 놓는 순간에 실행 —
+               # 확인: 짧게(앱에 그대로) · 2초(놓으면 대시보드). 놓는 순간에 실행. 화면 모드는 ▲▼ 길게로 옮김(12-26 사용자 —
+               # 확인 하나에 세 가지라 2초 전에 떼면 모드가 바뀌어 헷갈림) —
                # 누른 채로 대시보드로 가면 이어 오는 확인이 대시보드에서 라디오 켜기(0.8초)가 됨. keyup을 놓쳐도 0.6초 뒤 놓음으로 봄.
                "function hint(s){if(!tip){tip=document.createElement('div');tip.style.cssText='position:fixed;left:50%;bottom:6%;"
                "transform:translateX(-50%);z-index:2147483647;background:rgba(0,0,0,.8);color:#fff;font:600 2.6vw sans-serif;"
                "padding:.6em 1.2em;border-radius:.6em';document.documentElement.appendChild(tip)}tip.textContent=s;"
                "tip.style.display=s?'block':'none'}"
-               "function mode(){try{var c=localStorage.getItem('theme_mode');localStorage.setItem('theme_mode',M[(M.indexOf(c)+1)%M.length]);"
+               "var MN={night:'원래 모드',day:'반전 모드',red:'야간 모드'};"
+               "function nxt(d){var c='night';try{c=localStorage.getItem('theme_mode')||'night'}catch(x){}var i=M.indexOf(c);if(i<0)i=0;return M[(i+d+M.length)%M.length]}"
+               "function mode(d){try{localStorage.setItem('theme_mode',nxt(d||1));"
                "localStorage.setItem('auto_mode_applied_at',String(Date.now()))}catch(x){}location.reload()}"
                "function dash(){hint('대시보드로 가는 중…');var x=new XMLHttpRequest();x.open('GET','/api/screen?to=dash&t='+Date.now());"
                "x.timeout=5000;x.setRequestHeader('X-TV-Dash','1');x.onload=function(){try{var r=JSON.parse(x.responseText);"
                "if(r.nav)location.href=r.nav}catch(e){}};x.send()}"
-               "function rel(){clearTimeout(rt);var l=lv;t=0;lv=0;if(l===1){hint('');mode()}else if(l===2)dash()}"
+               "function rel(){clearTimeout(rt);var l=lv;t=0;lv=0;hint('');if(l===2)dash()}"
                "window.addEventListener('keydown',function(e){if(e.key!=='Enter')return;var n=Date.now();if(!t)t=n;"
                "clearTimeout(rt);rt=setTimeout(rel,600);if(n-t>=700){e.stopImmediatePropagation();e.preventDefault()}"
                "if(n-t>=2000&&lv<2){lv=2;hint('놓으면 대시보드로')}"
-               "else if(n-t>=700&&lv<1){lv=1;hint('놓으면 모드 바꾸기 · 2초 누르면 대시보드')}},true);"
+               "else if(n-t>=700&&lv<1){lv=1;hint('2초 누르면 대시보드')}},true);"
                "window.addEventListener('keyup',function(e){if(e.key!=='Enter')return;if(lv){e.stopImmediatePropagation();"
-               "e.preventDefault()}rel()},true)})();"
+               "e.preventDefault()}rel()},true);"
+               # ▲▼: 짧게 = 앱 밝기 ±5%(놓을 때 한 번 보냄), 0.7초 길게 = 화면 모드(▲ 다음·▼ 이전: 원래→반전→야간), 놓는 순간 실행
+               "var at=0,ak='',al=0,art=0,asyn=false;"
+               "function arel(){clearTimeout(art);var k=ak,l=al;if(!at)return;at=0;al=0;hint('');"
+               "if(l){mode(k==='ArrowUp'?1:-1)}else{asyn=true;try{window.dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true}))}catch(x){}asyn=false}}"
+               "window.addEventListener('keydown',function(e){if(asyn||(e.key!=='ArrowUp'&&e.key!=='ArrowDown'))return;"
+               "var T=document.activeElement&&document.activeElement.tagName;if(T==='INPUT'||T==='TEXTAREA'||T==='SELECT')return;"
+               "e.stopImmediatePropagation();e.preventDefault();var n=Date.now();if(!at){at=n;ak=e.key;al=0}clearTimeout(art);art=setTimeout(arel,600);"
+               "if(!al&&n-at>=700){al=1;hint('놓으면 '+MN[nxt(ak==='ArrowUp'?1:-1)])}},true);"
+               "window.addEventListener('keyup',function(e){if(e.key!=='ArrowUp'&&e.key!=='ArrowDown')return;"
+               "var T=document.activeElement&&document.activeElement.tagName;if(T==='INPUT'||T==='TEXTAREA'||T==='SELECT')return;"
+               "e.stopImmediatePropagation();arel()},true)})();"
                # 시계가 가려졌나(화면보호기) home-pi에 알림 → home_keep이 시계를 다시 띄움. 화면보호기 막기(wakeLock)도 시도(12-03 23:38)
                "(function(){var li=Date.now();window.addEventListener('keydown',function(){li=Date.now()},true);"
                "var rn=0,r0=Date.now();(function rf(){rn++;requestAnimationFrame(rf)})();"
@@ -291,7 +314,7 @@ class Home(td.H):
                 return self._send(500, json.dumps({"ok": False, "error": str(e)}), "application/json")
         if path == NEWS_PATH or path.startswith(NEWS_PATH + "/"):   # 시계 뉴스 → 워커(GitLab Origin으로)
             return self._news(self.path[len(NEWS_PATH):] or "/")
-        if path == "/clock" or path.startswith("/clock/"):   # 시계 중계(확인 길게 = 모드, 위 CLOCK_PROBE)
+        if path == "/clock" or path.startswith("/clock/"):   # 시계 중계(확인 2초 = 대시보드, ▲▼ 길게 = 모드, 위 CLOCK_PROBE)
             return self._clock(path[len("/clock"):] or "/")
         if path == "/radio.aac" and self._is_cast():   # tv_dash._radio는 IP·?radio=1만 봄 → 캐스트 기기는 표시를 붙여 줌
             self.path += ("&" if "?" in self.path else "?") + "radio=1"

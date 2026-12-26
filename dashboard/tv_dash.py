@@ -403,8 +403,8 @@ CLOCK_CH_JS = ("<script>(function(){var t=0,k='',done=false,rt=0,syn=false,tip=n
 # 페이지 안에 직접. 1분마다 /api/status. 오래된 센서(15분)는 '--'.
 CLOCK_TEMP_JS = ("<script>(function(){if(!/CrKey/.test(navigator.userAgent))return;var b=null;"   # TV 캐스트에서만(휴대폰·PC는 안 보임)
     "function f(v){return v===null||v===undefined?'--':Number(v).toFixed(1)}"
-    "function draw(d){if(!document.body)return;if(!b){b=document.createElement('div');b.style.cssText='position:fixed;top:1.2vw;right:1.4vw;"
-    "z-index:2147483640;background:rgba(0,0,0,.55);color:#fff;font:600 1.45vw sans-serif;padding:.35em .9em;border-radius:1em;"
+    "function draw(d){if(!document.body)return;if(!b){b=document.createElement('div');b.style.cssText='position:fixed;top:.25vw;right:.3vw;"
+    "z-index:2147483640;background:rgba(0,0,0,.55);color:#fff;font:600 1.15vw sans-serif;padding:.25em .7em;border-radius:.8em;"
     "pointer-events:none;white-space:nowrap';document.body.appendChild(b)}"
     "var s=d.sensors||{},now=Date.now();function g(n,k){var e=s[n]||{};return e.time_ms&&now-e.time_ms<900000?e[k]:null}"
     "var h=g('내부1층','hum'),fi=d.floor_rate_info||{};"
