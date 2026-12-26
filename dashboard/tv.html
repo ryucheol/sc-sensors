@@ -366,8 +366,9 @@ function render(d) {
   if (q.co2 !== undefined) {
     var qa = now - (q.ts || 0);
     var co2c = q.co2 >= 1500 ? "var(--bad)" : q.co2 >= 1000 ? "var(--warn)" : "var(--fg)";
-    air.push('CO₂ <b style="color:' + co2c + '">' + q.co2 + '</b> ppm');
-    if (qa > 1800) air.push('(칭핑 ' + ago(qa) + ')');
+    air.push('CO₂ <b style="color:' + co2c + '">' + q.co2 + '</b> ppm' +       // 테이블 위(칭핑) 온도는 CO₂와 한 칸에, 화면 이름은 '테이블 위'(사용자 12-26)
+             (q.temp !== undefined && q.temp !== null ? ' · 테이블 위 <b>' + f1(q.temp) + '</b>°C' : ""));
+    if (qa > 1800) air.push('(테이블 위 ' + ago(qa) + ')');
   }
   // 다락−1층: 지금 두 센서 값의 차(12-26 수정). h.delta_attic_floor는 센서 이중화용 학습값(60분 평활)이라
   // 성층이 빨리 풀릴 때 한참 뒤처짐(12-26 07:56 실제 0.8인데 2.2로 표시).
