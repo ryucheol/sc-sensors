@@ -361,6 +361,17 @@ def radio_info():
             "radio_track": icy_now(sid), "radio_vol": rg.station_volume(sid)}
 
 
+def _floor_rate(now_ts):
+    """1층 시간당 변화 °C/h(heater/temp_rate, 최근 30분 직선) — 실패하면 None."""
+    try:
+        import sys as _s
+        _s.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "heater"))
+        from temp_rate import floor_rate
+        return floor_rate(now_ts)
+    except Exception:
+        return None
+
+
 def status():
     now_ts = time.time()
     hs = jload("heater_status.json", {}) or {}
@@ -378,6 +389,7 @@ def status():
         "qingping": jload("qingping_latest.json", {}) or {},
         "fan": jload("fan_status.json", {}) or {},
         "aux": jload("aux_status.json", {}) or {},
+        "floor_rate": _floor_rate(now_ts),
         "forecast": {"hourly": hourly, "daily": fc.get("daily") or {}, "base": fc.get("base")},
         "series": series(now_ts),
         "timer": timer_info(now_ts),
