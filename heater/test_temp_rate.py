@@ -49,7 +49,7 @@ class Reset(unittest.TestCase):
 
     def test_full_window_when_no_change(self):
         i = r.rate_info(self.rows(40), [], T0 + 60 * 39)
-        self.assertTrue(i["full"]); self.assertEqual(i["minutes"], 30); self.assertAlmostEqual(i["rate"], 1.2, places=2)
+        self.assertTrue(i["full"]); self.assertEqual(i["minutes"], 12); self.assertAlmostEqual(i["rate"], 1.2, places=2)
 
     def test_warmup_after_heater_on(self):
         i = r.rate_info(self.rows(40, relay_from=35), [], T0 + 60 * 39)
@@ -65,8 +65,15 @@ class Reset(unittest.TestCase):
 
     def test_restart_from_change(self):
         rows = [(T0 + 60 * k, 0.0 if k < 20 else 1.0, 20 - 0.05 * k if k < 20 else 19 + 0.04 * (k - 20)) for k in range(40)]
-        i = r.rate_info(rows, [], T0 + 60 * 39)
-        self.assertFalse(i["full"]); self.assertEqual(i["minutes"], 19); self.assertAlmostEqual(i["rate"], 2.4, places=2)
+        i = r.rate_info(rows, [], T0 + 60 * 39)          # 바뀐 지 19분 → 최근 12분만(꺾임 앞쪽 제외)
+        self.assertTrue(i["full"]); self.assertEqual(i["minutes"], 12); self.assertAlmostEqual(i["rate"], 2.4, places=2)
+        i = r.rate_info(rows, [], T0 + 60 * 29)          # 바뀐 지 9분 → 바뀐 때부터
+        self.assertFalse(i["full"]); self.assertEqual(i["minutes"], 9); self.assertAlmostEqual(i["rate"], 2.4, places=2)
+
+    def test_turn_after_off(self):                       # 12-26 10:07~10:22: 꺼진 뒤 오르다 내림 → 최근 12분은 하락
+        v = [24.0, 24.1, 24.1, 24.1, 24.1, 24.2, 24.2, 24.2, 24.2, 24.2, 24.1, 24.1, 24.1, 24.1, 24.1, 24.1, 24.1]
+        rows = [(T0 + 60 * k, 1.0, 23.8) for k in range(20)] + [(T0 + 60 * (20 + k), 0.0, x) for k, x in enumerate(v)]
+        self.assertLess(r.rate_info(rows, [], T0 + 60 * 36)["rate"], -0.5)
 
     def test_aux_change_counts(self):
         aux = [(T0 + 60 * k, 0.0 if k < 36 else 1.0) for k in range(40)]
