@@ -127,7 +127,9 @@ TV가 인터넷 방송에 직접 붙지 않고 **Pi가 중계**한다(`/radio.aa
 
 ## 8. 오버레이(다른 앱 위 한 줄)
 
-![TV 오버레이 — 방송 화면 위 한 줄 (2026-12-27 13:35, 방송 부분은 잘라냄)](tv_overlay.png)
+![TV 오버레이 — 다른 앱 화면 전체 (2026-12-27 13:43, 오른쪽 위 오버레이만 두고 영상은 흐리게)](tv_overlay_full.png)
+
+![오버레이 확대 (13:35)](tv_overlay.png)
 
 - TV에 **TvOverlay** 앱(Play 스토어, `com.tabdeveloper.tvoverlay`)을 깔고 다른 앱 위에 그리기 권한을 준다: `adb shell appops set com.tabdeveloper.tvoverlay SYSTEM_ALERT_WINDOW allow`.
 - `tv_overlay.py`가 매분 REST(`POST /notify_fixed`, 포트 5001)로 한 줄을 보낸다: `1층 23.6° 40% (↘ −0.7°/h) · 다락 24.5° · 바깥 −1.6°`. 히터가 켜져 있으면 `🔥`(메인)·`🔸`(보조)가 붙는다.
