@@ -16,7 +16,7 @@ def L(f, a, out, age=60, hum=30.6):
 class Msg(unittest.TestCase):
     def test_basic(self):
         self.assertEqual(o.build_message(L(23.3, 24.3, -6.6), N, {"rate": 0.7, "minutes": 30, "full": True}),
-                         "1층 23.3° 31% (↗ +0.7°/h)  ·  다락 24.3°")
+                         "1층 23.3° 31% (↗ +0.7°/h)  ·  다락 24.3°  ·  바깥 −6.6°")
 
     def test_calc_and_unknown(self):
         self.assertIn("(🔥 ≈+2.0°/h)", o.build_message(L(20.0, 22.0, -7.0), N, {"calc": True, "phase": "heat", "left": 3, "main": True}))
