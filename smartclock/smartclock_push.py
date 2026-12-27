@@ -99,10 +99,44 @@ def to_jpeg(img, quality=85):
 HIST = Path(__file__).with_name(".smartclock_hist.json")
 
 
-def local_hist(d, keep_h=26):
-    """웹앱이 시간별 기록을 안 줄 때: 5분마다 받은 현재값을 로컬에 쌓아 그래프에 쓴다."""
-    from datetime import timedelta
+CABIN_DASH = os.environ.get("CABIN_DASH", "http://100.119.0.27:8080").rstrip("/")   # 농막 Pi 대시보드(Tailscale)
+GAP_S = 20 * 60            # 기록이 이보다 길게 비면 농막 Pi에서 옛 기록을 가져온다
+BACKFILL_EVERY_S = 3600    # 농막 LTE 절약: 못 채운 빈 곳이 있어도 한 시간에 한 번만 시도
+
+
+def has_gap(pts, now, hours=24, gap_s=GAP_S):
+    """최근 hours시간 안에 gap_s보다 길게 빈 곳이 있나. pts = [[iso시각, 온도], ...] (시각순)"""
+    start = now - timedelta(hours=hours)
+    ts = [start] + [t for t in (datetime.fromisoformat(p[0]) for p in pts) if start < t < now] + [now]
+    return any((y - x).total_seconds() > gap_s for x, y in zip(ts, ts[1:]))
+
+
+def fetch_series(timeout=10):
+    """농막 Pi /api/status 의 series(24시간, 5분 간격: [epoch초, 1층, 다락, 바깥, ...]) → {라벨: [[iso, 온도], ...]}"""
+    with urllib.request.urlopen(CABIN_DASH + "/api/status", timeout=timeout) as r:
+        series = json.loads(r.read().decode()).get("series") or []
+    out = {"1층": [], "다락": [], "바깥": []}
+    for row in series:
+        iso = datetime.fromtimestamp(row[0]).replace(microsecond=0).isoformat()
+        for label, t in zip(out, row[1:4]):
+            if t is not None:
+                out[label].append([iso, t])
+    return out
+
+
+def merge_hist(mine, old, near_s=150):
+    """old 중 mine에 가까운(near_s초 안) 값이 없는 것만 끼워 넣는다."""
+    have = [datetime.fromisoformat(p[0]) for p in mine]
+    add = [p for p in old if all(abs((datetime.fromisoformat(p[0]) - h).total_seconds()) > near_s for h in have)]
+    return sorted(mine + add)
+
+
+def local_hist(d, keep_h=26, now=None, fetch=fetch_series):
+    """웹앱이 시간별 기록을 안 줄 때: 5분마다 받은 현재값을 로컬에 쌓아 그래프에 쓴다.
+    꺼져 있던 동안의 빈 곳은 농막 Pi의 24시간 기록으로 채운다(닿지 않으면 있는 것만 씀)."""
+    now = now or datetime.now()
     h = json.loads(HIST.read_text(encoding="utf-8")) if HIST.exists() else {}
+    tried = h.pop("_backfill", 0)
     if d["updated"]:
         for label, t, _ in d["rooms"]:
             if t is None:
@@ -111,9 +145,16 @@ def local_hist(d, keep_h=26):
             ts = d["updated"].isoformat()
             if not pts or pts[-1][0] < ts:
                 pts.append([ts, t])
-    cut = (datetime.now() - timedelta(hours=keep_h)).isoformat()
+    if abs(now.timestamp() - tried) >= BACKFILL_EVERY_S and any(has_gap(v, now) for v in h.values()):
+        tried = now.timestamp()
+        try:
+            for label, old in fetch().items():
+                h[label] = merge_hist(h.get(label, []), old)
+        except (OSError, ValueError, TypeError, IndexError, AttributeError) as e:
+            print(f"{now:%m-%d %H:%M} 옛 기록 못 가져옴 — 있는 것만으로 그림: {e}")
+    cut = (now - timedelta(hours=keep_h)).isoformat()
     h = {k: [p for p in v if p[0] >= cut] for k, v in h.items()}
-    HIST.write_text(json.dumps(h, ensure_ascii=False), encoding="utf-8")
+    HIST.write_text(json.dumps({**h, "_backfill": tried}, ensure_ascii=False), encoding="utf-8")
     return {k: [(datetime.fromisoformat(ts), t) for ts, t in v] for k, v in h.items()}
 
 

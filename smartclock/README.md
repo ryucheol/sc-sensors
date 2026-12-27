@@ -22,7 +22,7 @@ Pi(농막) ──쓰기──> 구글 시트 '농막_현재' ──doGet ?q=now�
 | 파일 | 내용 |
 |---|---|
 | `smartclock_push.py` | 그림 생성 → 업로드 → 이전 `sc_*` 삭제 → 슬라이드쇼 체크. 최소 5분 간격, 그림이 같으면 생략 |
-| (그래프) | 웹앱이 시간별 기록을 주면 그것을, 아니면 5분마다 받은 값을 `.smartclock_hist.json`에 쌓아 사용 |
+| (그래프) | 웹앱이 시간별 기록을 주면 그것을, 아니면 5분마다 받은 값을 `.smartclock_hist.json`에 쌓아 사용. 꺼져 있던 동안(20분 넘게 빈 곳)은 농막 Pi 대시보드(`CABIN_DASH`, Tailscale)의 24시간 기록으로 채움(한 시간에 한 번까지) |
 | `farm_screen.py` | `농막_현재` 행 리스트 → 240×240 화면 (1열 라벨로 찾음, Pi의 gspread `get_values()` 결과도 그대로 사용 가능) |
 | `farm_webapp.json.example` | `secrets/farm_webapp.json` 형식 (웹앱 URL + 토큰) |
 | `kr.ryufarm.smartclock.plist.example` | 맥 launchd 5분 작업 |
