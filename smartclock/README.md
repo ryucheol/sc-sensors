@@ -23,6 +23,7 @@ Pi(농막) ──쓰기──> 구글 시트 '농막_현재' ──doGet ?q=now�
 |---|---|
 | `smartclock_push.py` | 그림 생성 → 업로드 → 이전 `sc_*` 삭제 → 슬라이드쇼 체크. 최소 5분 간격, 그림이 같으면 생략 |
 | (그래프) | 웹앱이 시간별 기록을 주면 그것을, 아니면 5분마다 받은 값을 `.smartclock_hist.json`에 쌓아 사용. 꺼져 있던 동안(20분 넘게 빈 곳)은 농막 Pi 대시보드(`CABIN_DASH`, Tailscale)의 24시간 기록으로 채움(한 시간에 한 번까지) |
+| `weather_screen.py` | `--weather`를 주면 함께 올리는 날씨 화면. 기온·습도는 농막 화면과 같은 바깥 센서 값, 비·눈·강수량·바람·하늘은 기상청 초단기실황·초단기예보(`../weather/kma_now.py`, 집 인터넷, `~/smart-cabin/kma.env`의 인증키 필요), 3시간 예보·내일·모레는 농막 Pi의 단기예보(LTE 절약: 30분에 한 번). 두 화면이 보이는 시간은 시계의 사진 간격(지금 15초), 시계 테마는 Photo만 켜고 테마 간격은 0 |
 | `farm_screen.py` | `농막_현재` 행 리스트 → 240×240 화면 (1열 라벨로 찾음, Pi의 gspread `get_values()` 결과도 그대로 사용 가능) |
 | `farm_webapp.json.example` | `secrets/farm_webapp.json` 형식 (웹앱 URL + 토큰) |
 | `kr.ryufarm.smartclock.plist.example` | 맥 launchd 5분 작업 |
@@ -113,6 +114,7 @@ crontab -e   # 아래 한 줄
 | 삭제 | `GET /photo/delete?name=…` |
 | 슬라이드쇼 포함 | `GET /photo/toggle?name=…&state=0\|1` |
 | 슬라이드 간격 | `GET /photo/interval?val=초` |
+| 테마 전환 간격 | `GET /theme/interval?val=초` (0 = 전환 안 함, 모든 테마에 똑같이 적용) |
 | 테마 | `GET /theme/list`, `GET /theme/toggle?id=…&state=0\|1` (0 Classic, 1 Weather, 2 Photo, 3 Dial, 4 Simple, 5 Weather forecast, 6 Flip Clock) |
 
 ## 장비 메모

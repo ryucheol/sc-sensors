@@ -100,6 +100,10 @@ HIST = Path(__file__).with_name(".smartclock_hist.json")
 
 
 CABIN_DASH = os.environ.get("CABIN_DASH", "http://100.119.0.27:8080").rstrip("/")   # 농막 Pi 대시보드(Tailscale)
+WEATHER = Path(__file__).with_name(".smartclock_weather.json")
+KMA_NOW = Path(__file__).with_name(".smartclock_kma_now.json")
+WEATHER_EVERY_S = 30 * 60  # 예보는 농막 Pi에서 30분에 한 번만(한 번 17KB). 집 대시보드(home_dash)에 5분마다 물으면
+                           # 그쪽 30초 미리 받기가 계속 켜져 농막 LTE를 하루 50MB 가까이 쓰므로 거치지 않는다.
 GAP_S = 20 * 60            # 기록이 이보다 길게 비면 농막 Pi에서 옛 기록을 가져온다
 BACKFILL_EVERY_S = 3600    # 농막 LTE 절약: 못 채운 빈 곳이 있어도 한 시간에 한 번만 시도
 
@@ -195,7 +199,71 @@ def skip_reason(files, digest6, now=None, min_s=MIN_INTERVAL_S):
     return None
 
 
-def push(host, img, exclusive=False, force=False, dry_run=False):
+def weather_status(url=None, now=None):
+    """농막 Pi /api/status 를 30분 보관해 쓴다. 새로 못 받으면 보관본(낡음 표시는 weather_screen이 함)."""
+    now = now or datetime.now()
+    try:
+        old = json.loads(WEATHER.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        old = {}
+    if old.get("status") and 0 <= now.timestamp() - old.get("tried", 0) < WEATHER_EVERY_S:
+        return old["status"]
+    try:
+        with urllib.request.urlopen((url or CABIN_DASH) + "/api/status", timeout=15) as r:
+            st = {k: v for k, v in json.loads(r.read().decode()).items() if k in ("forecast", "sensors", "kma_now")}
+    except (OSError, ValueError, AttributeError):
+        if not old.get("status"):
+            raise
+        st = old["status"]
+    WEATHER.write_text(json.dumps({"tried": now.timestamp(), "status": st}, ensure_ascii=False), encoding="utf-8")
+    return st
+
+
+KMA_NOW_EVERY_S = 15 * 60   # 실황은 한 시간에 한 번 바뀌지만 나오는 대로 곧 반영
+
+
+def kma_now(now=None):
+    """기상청 초단기실황(집 인터넷으로 직접). 인증키(~/smart-cabin/kma.env)가 없으면 None, 실패하면 보관본."""
+    now = now or datetime.now()
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "weather"))
+    import kma_now as kma
+    key = kma.auth_key()
+    if not key:
+        return None
+    try:
+        old = json.loads(KMA_NOW.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        old = {}
+    if 0 <= now.timestamp() - old.get("tried", 0) < KMA_NOW_EVERY_S:
+        return old.get("v")
+    try:
+        v = kma.fetch(key, now)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f"{now:%m-%d %H:%M} 초단기실황 못 받음: {e}")
+        v = old.get("v")     # 100분 넘게 낡으면 weather_screen이 버림
+    KMA_NOW.write_text(json.dumps({"tried": now.timestamp(), "v": v}), encoding="utf-8")
+    return v
+
+
+def weather_extras(url=None, now=None, farm=None):
+    """농막 화면과 번갈아 보일 날씨 그림. 보이는 시간은 시계의 사진 간격(/photo/interval)을 똑같이 따른다.
+    농막 Pi에서 날씨를 못 가져오면 빈 목록(농막 화면만 올림)."""
+    import weather_screen
+    now = now or datetime.now()
+    outside = next(((t, rh, farm["updated"]) for lab, t, rh in farm["rooms"] if lab == "바깥"), None) if farm else None
+    try:
+        st = weather_status(url, now)
+        d = weather_screen.parse({**st, "kma_now": kma_now(now) or st.get("kma_now")}, now, outside)
+        if d["t"] is None and not d["next"]:
+            raise ValueError("센서·예보 자료 없음")
+        return [("w", weather_screen.render(d, now))]
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
+        print(f"{now:%m-%d %H:%M} 날씨 못 가져옴 — 농막 화면만 올림: {e}")
+        return []
+
+
+def push(host, img, exclusive=False, force=False, dry_run=False, extras=()):
+    """img가 기준 그림(겹침 판단은 이것만). extras=[(꼬리표, 그림)]는 sc_<꼬리표>_… 이름으로 함께 올린다."""
     state = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {}
     since = time.time() - state.get("last_push", 0)
     # launchd·cron이 정확히 5분마다 깨우면 몇 초 모자랄 수 있어 1분 여유를 둔다
@@ -209,9 +277,11 @@ def push(host, img, exclusive=False, force=False, dry_run=False):
         print(f"{datetime.now():%m-%d %H:%M} 변화 없음 — 업로드 생략")
         return
     name = f"{PREFIX}{datetime.now():%m%d_%H%M}_{digest[:6]}.jpg"
+    batch = [(name, data)] + [(name.replace(PREFIX, f"{PREFIX}{tag}_", 1), to_jpeg(im)) for tag, im in extras]
     if dry_run:
-        Path(name).write_bytes(data)
-        print(f"[dry-run] {name} ({len(data)} B) 저장만 함")
+        for n, b in batch:
+            Path(n).write_bytes(b)
+            print(f"[dry-run] {n} ({len(b)} B) 저장만 함")
         return
 
     try:
@@ -227,19 +297,23 @@ def push(host, img, exclusive=False, force=False, dry_run=False):
         print(f"{datetime.now():%m-%d %H:%M} {why} — 업로드 생략")
         return
     free = info["total"] - info["used"]
-    if len(data) > free:
-        sys.exit(f"시계 저장공간 부족: 필요 {len(data)} B, 여유 {free} B")
+    need = sum(len(b) for _, b in batch)
+    if need > free:
+        sys.exit(f"시계 저장공간 부족: 필요 {need} B, 여유 {free} B")
 
-    upload(host, name, data)
+    new = [n for n, _ in batch]
+    for n, b in batch:
+        upload(host, n, b)
     for f in info["files"]:
-        if f["name"].startswith(PREFIX) and f["name"] != name:
+        if f["name"].startswith(PREFIX) and f["name"] not in new:
             api(host, "/photo/delete", {"name": f["name"]})
         elif exclusive and f.get("enabled", True) and not f["name"].startswith(PREFIX):
             api(host, "/photo/toggle", {"name": f["name"], "state": 0})
-    api(host, "/photo/toggle", {"name": name, "state": 1})
+    for n in new:
+        api(host, "/photo/toggle", {"name": n, "state": 1})
 
     STATE.write_text(json.dumps({"last_push": time.time(), "last_name": name, "last_hash": digest}))
-    print(f"{datetime.now():%m-%d %H:%M} 업로드 완료: {name} ({len(data)} B)")
+    print(f"{datetime.now():%m-%d %H:%M} 업로드 완료: {name} ({len(data)} B)" + (f" + {len(batch) - 1}장(날씨)" if extras else ""))
 
 
 def load_cfg():
@@ -261,6 +335,7 @@ def main():
     p.add_argument("--line", action="append", default=[], help="본문 줄 (여러 번 가능)")
     p.add_argument("--image", help="이미지 파일을 240x240으로 잘라 올림")
     p.add_argument("--farm-url", action="store_true", help="secrets/farm_webapp.json의 Apps Script 웹앱에서 농막 값을 읽어 화면 생성")
+    p.add_argument("--weather", action="store_true", help="농막 화면과 함께 날씨 그림도 올림(시계의 사진 간격대로 번갈아 보임)")
     p.add_argument("--farm", metavar="JSON", help="'농막_현재' 탭 값(행 리스트) JSON으로 농막 화면 생성")
     p.add_argument("--exclusive", action="store_true", help="다른 사진은 슬라이드쇼에서 빼기")
     p.add_argument("--force", action="store_true", help="최소 간격 무시")
@@ -278,6 +353,7 @@ def main():
             print(f"{'✓' if f.get('enabled', True) else ' '} {f['name']:24} {f['size']:>8} B")
         print(f"사용 {info['used']}/{info['total']} B, 슬라이드 간격 {info['interval']}초")
         return
+    d = None
     if a.farm_url:
         import farm_screen
         cfg = load_cfg()
@@ -305,7 +381,8 @@ def main():
         img = render_text(a.title, a.line)
     else:
         p.error("--farm-url, --farm, --title/--line, --image 중 하나는 필요합니다")
-    push(a.host, img, exclusive=a.exclusive, force=a.force, dry_run=a.dry_run)
+    push(a.host, img, exclusive=a.exclusive, force=a.force, dry_run=a.dry_run,
+         extras=weather_extras(farm=d) if a.weather else ())
 
 
 if __name__ == "__main__":
