@@ -7,7 +7,7 @@
 
 | 역할 | 코드·서비스 | 자세히 |
 |---|---|---|
-| 날씨 시계 갱신(맥 대신) | cron 5분 `smartclock/smartclock_push.py --farm-url` | [smartclock/README.md](../smartclock/README.md) '지금 운영' |
+| 스마트 시계 갱신(농막·날씨 화면, 맥 대신) | cron 5분 `smartclock/smartclock_push.py --farm-url --weather` | [smartclock/README.md](../smartclock/README.md) '지금 운영' |
 | 집 TV 대시보드 서버 | `dashboard/home_dash.py`, user 서비스 `home-dash`(:8080) | 파일 머리말, `systemd/home-dash.service` |
 | 집 TV 자동 캐스트 | `dashboard/home_keep.py`, user 서비스 `home-keep` | 파일 머리말, `systemd/home-keep.service` |
 | 원격 접속 | Tailscale `--ssh` | — |

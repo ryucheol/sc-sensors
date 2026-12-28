@@ -1,6 +1,6 @@
-# smartclock — 1.54인치 스마트 시계에 농막 상태 띄우기
+# smartclock — 1.54인치 스마트 시계에 농막 상태와 날씨 띄우기
 
-알리에서 산 정육면체 "Smart Weather Clock"(ESP32-C2, 240×240 LCD)에 농막 상태를 그림으로 그려 올린다.
+알리에서 산 정육면체 "Smart Weather Clock"(ESP32-C2, 240×240 LCD)에 농막 상태와 농막 날씨를 그림으로 그려 올린다.
 **펌웨어는 그대로** 두고, 시계 웹 UI의 사진 업로드 API만 쓴다. 시계가 같은 LAN에 있으면 되므로
 집·사무실 책상에 두고 맥·Pi·윈도우 중 같은 Wi‑Fi에 있는 컴퓨터가 5분마다 갱신하는 용도. **지금은 집 Pi가 맡는다(12-02~, 아래 '지금 운영').**
 
@@ -10,6 +10,16 @@ Pi(농막) ──쓰기──> 구글 시트 '농막_현재' ──doGet ?q=now�
 
 화면: 1층·다락·바깥 온도/습도와 **최근 24시간 온도 꺾은선**(라벨과 온도 사이), 히터 ON/OFF·모드, 텃밭 예상 최저·서리, 도착 예약, CO2(1000/2000ppm 색 구분),
 오른쪽 위 "HH:MM 측정"(30분 넘게 기록이 없으면 빨간 "지연").
+
+**지금 화면 (2026-12-28 09:58, 시계에 올리는 그림 그대로).** 두 화면이 15초씩 번갈아 나온다.
+
+| 농막 화면 | 날씨 화면(`--weather`) |
+|---|---|
+| ![지금 농막 화면](../docs/smartclock_farm.jpg) | ![지금 날씨 화면](../docs/smartclock_weather.jpg) |
+
+날씨 화면: 지금 하늘·기온·습도·바람, 3시간 간격 예보와 강수확률, 내일·모레 최저/최고, 맨 아래 예보 발표 시각.
+
+시계 실물 사진(2026-11-25). 이때의 날씨 화면은 시계에 원래 들어 있던 것이고, 12-28부터 위 화면으로 바꿨다.
 
 | 농막 화면 | 기본 날씨 화면 | 내부 기판 | 뒷면 패드 |
 |---|---|---|---|
@@ -38,8 +48,9 @@ Pi(농막) ──쓰기──> 구글 시트 '농막_현재' ──doGet ?q=now�
 |---|---|
 | 컴퓨터 | 집 Raspberry Pi `rbp-home`(Raspberry Pi OS, Debian 13), 집 Wi‑Fi, Tailscale 이름 `home-pi` |
 | 위치 | `~/smart-cabin/smartclock`(저장소 전체를 `~/smart-cabin`에 clone) |
-| 비밀 | `secrets/farm_webapp.json`(맥에서 `scp`로 복사, 권한 600). 저장소에 없음 |
-| 주기 | 사용자 cron `*/5 * * * * cd $HOME/smart-cabin/smartclock && /usr/bin/python3 smartclock_push.py --farm-url --log logs/push.log` |
+| 비밀 | `secrets/farm_webapp.json`(맥에서 `scp`로 복사, 권한 600), `~/smart-cabin/kma.env`(기상청 인증키, 농막 Pi에서 복사, 권한 600). 저장소에 없음 |
+| 시계 설정 | 테마는 Photo만 켬, 테마 간격 0, 사진 간격 15초(12-28). 시계 기본 날씨 테마(Weather forecast)는 끔 |
+| 주기 | 사용자 cron `*/5 * * * * cd $HOME/smart-cabin/smartclock && /usr/bin/python3 smartclock_push.py --farm-url --weather --log logs/push.log` |
 | 로그 | `logs/push.log`(올림·건너뜀) |
 | 갱신 | `cd ~/smart-cabin && git pull` |
 
